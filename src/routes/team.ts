@@ -1,0 +1,30 @@
+import { Router } from 'express';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import * as c from '../controllers/team.js';
+import { getStaffOnboarding } from '../controllers/projects.js';
+
+export const meRouter = Router();
+meRouter.use(requireAuth);
+meRouter.get('/', c.getMe);
+
+export const teamRouter = Router();
+teamRouter.use(requireAuth);
+teamRouter.get('/', c.getTeam);
+teamRouter.post('/invites', c.postTeamInvites);
+teamRouter.delete('/invites/:id', c.deleteTeamInvitesById);
+teamRouter.post('/invites/:id/resend', c.postTeamInvitesResend);
+teamRouter.post('/invites/:id/accept', c.postInviteAccept); // the invited person, matched by their account email
+teamRouter.post('/invites/:id/decline', c.postInviteDecline);
+teamRouter.patch('/members/:memberId', c.patchTeamMembersByMemberId);
+teamRouter.post('/transfer', c.postTeamTransfer);
+teamRouter.delete('/members/:memberId', c.deleteTeamMembersByMemberId);
+teamRouter.post('/leave', c.postTeamLeave);
+
+// ---- staff: who our clients are, and what is waiting for the team ----
+export const staffRouter = Router();
+staffRouter.use(requireAuth, requireRole('admin', 'team'));
+staffRouter.get('/clients', c.getStaffClients);
+staffRouter.get('/clients/:clerkUserId/team', c.getStaffClientTeam);
+staffRouter.post('/people', c.postStaffPeople);
+staffRouter.get('/queues', c.getStaffQueues);
+staffRouter.get('/onboarding/:clerkUserId', getStaffOnboarding); // a client's onboarding, read-only

@@ -1,0 +1,56 @@
+{
+  "version": 2,
+  "currency": "JMD",
+  "tiers": [
+    { "id": "lite", "name": "Essential", "price": 15000, "pages": 3, "blurb": "A small, simple site for a business that needs less." },
+    { "id": "starter", "name": "Pure", "price": 30000, "pages": 6, "blurb": "A focused marketing site to get you online properly." },
+    { "id": "growth", "name": "Momentum", "price": 55000, "pages": 12, "blurb": "A larger site with the features a growing business needs." },
+    { "id": "signature", "name": "Signature", "price": 130000, "pages": null, "blurb": "A custom web application or flagship platform." },
+    { "id": "custom", "name": "Custom", "price": null, "pages": null, "blurb": "For anything beyond a tier, scoped around your project." }
+  ],
+  "growthModules": [
+    { "id": "bookings", "name": "Bookings" },
+    { "id": "forms", "name": "Forms" },
+    { "id": "store", "name": "Online store" }
+  ],
+  "carePlans": [
+    { "id": "care", "name": "Care", "desc": "Keep everything secure and running.", "includes": ["Updates and backups", "Uptime monitoring", "Small fixes"], "fromMonthly": 2500 },
+    { "id": "grow", "name": "Grow", "desc": "Regular improvements each month.", "includes": ["Everything in Care", "Content and design changes", "Monthly performance report"], "fromMonthly": 3500 },
+    { "id": "partner", "name": "Partner", "desc": "A dedicated product partner.", "includes": ["Everything in Grow", "Reserved development hours", "Quarterly strategy call", "Priority support"], "fromMonthly": 8500 }
+  ],
+  "addons": [
+    { "id": "revision", "name": "Additional revision round", "desc": "One more consolidated round of changes, beyond those included in your tier.", "icon": "edit-3", "price": 1500, "unit": "per round", "billing": "one-time", "maxQty": 10,
+      "allowance": { "lite": 1, "starter": 2, "growth": 3, "signature": 4 } },
+    { "id": "page", "name": "Additional page", "desc": "A page beyond the number included in your tier, in your site’s existing layout with content you supply.", "icon": "file", "price": 1500, "unit": "per page", "billing": "one-time", "maxQty": 20,
+      "limits": { "lite": { "max": 1, "over": "upgrade" }, "starter": { "max": 2, "over": "upgrade" }, "growth": { "max": 6, "over": "upgrade" } },
+      "avail": { "signature": "quote" }, "reason": "Pages on Signature are scoped in your proposal." },
+    { "id": "form", "name": "Additional form", "desc": "A form beyond those included in your tier: up to eight fields, email notification, and spam protection.", "icon": "mail", "price": 1500, "unit": "per form", "billing": "one-time", "maxQty": 10,
+      "allowance": { "lite": 1, "starter": 1, "growth": 3, "signature": 6 } },
+    { "id": "copywriting", "name": "Additional copywriting", "desc": "Written copy for a page, up to 500 words, with one revision.", "icon": "pen-tool", "price": 2500, "unit": "per page", "billing": "one-time", "maxQty": 20,
+      "allowance": { "signature": 4 } },
+    { "id": "content-entry", "name": "Additional content entry", "desc": "We add or migrate your existing text and images into the site, beyond the content entry included in your tier.", "icon": "upload", "price": 500, "unit": "per page", "billing": "one-time", "maxQty": 50,
+      "allowance": { "signature": 4 }, "quoteAbove": 29, "reason": "Migrating 30 or more pages is scoped separately." },
+    { "id": "training", "name": "Additional training session", "desc": "A live 60-minute walkthrough for up to five people, beyond the training in your tier.", "icon": "video", "price": 3000, "unit": "per session", "billing": "one-time", "maxQty": 10,
+      "allowance": { "lite": 1, "starter": 1, "growth": 2, "signature": 3 } },
+    { "id": "team-training", "name": "Additional team training", "desc": "A live 90-minute session for your wider team.", "icon": "users", "price": 4500, "unit": "per session", "billing": "one-time", "maxQty": 10 },
+    { "id": "handover-plus", "name": "Handover Plus", "desc": "A team session, a recorded walkthrough, and a block of follow-up support.", "icon": "box", "price": 5000, "unit": "per bundle", "billing": "one-time", "maxQty": 1,
+      "includes": { "team-training": 1 } },
+    { "id": "multilingual-setup", "name": "Multilingual setup", "desc": "Language switching, translated URLs, and CMS fields for one extra language.", "icon": "globe", "price": 5000, "unit": "per site", "billing": "one-time", "maxQty": 1,
+      "avail": { "lite": "unavailable", "starter": "unavailable" }, "reason": "Multilingual needs the Momentum tier or above." },
+    { "id": "extra-language", "name": "Extra language", "desc": "The same multilingual setup for each additional language.", "icon": "layers", "price": 3000, "unit": "per language", "billing": "one-time", "maxQty": 10, "requires": ["multilingual-setup"],
+      "avail": { "lite": "unavailable", "starter": "unavailable" }, "reason": "Multilingual needs the Momentum tier or above." },
+    { "id": "translated-page", "name": "Translated page build", "desc": "We build each page in a new language from translated copy you supply.", "icon": "file-text", "price": 1500, "unit": "per page, per language", "billing": "one-time", "maxQty": 200, "requires": ["multilingual-setup"],
+      "avail": { "lite": "unavailable", "starter": "unavailable" }, "reason": "Multilingual needs the Momentum tier or above." },
+    { "id": "multilingual-upkeep", "name": "Multilingual upkeep", "desc": "Keeping each extra language in step with your site.", "icon": "refresh-cw", "price": 1000, "unit": "per language, per month", "billing": "monthly", "maxQty": 10, "requires": ["multilingual-setup"],
+      "avail": { "lite": "unavailable", "starter": "unavailable" }, "reason": "Multilingual needs the Momentum tier or above." },
+    { "id": "advanced-seo", "name": "Advanced SEO", "desc": "Technical audit, keyword mapping, structured data, redirects, and search console setup.", "icon": "search", "price": 5000, "unit": "per site", "billing": "one-time", "maxQty": 1 },
+    { "id": "booking", "name": "Booking", "desc": "An existing scheduling provider embedded and styled to match your site.", "icon": "calendar", "price": 3500, "unit": "per site", "billing": "one-time", "maxQty": 1,
+      "avail": { "signature": "quote" }, "reason": "On Signature, booking is custom-built and scoped in your proposal.",
+      "includedWhen": { "tier": "growth", "module": "bookings" } },
+    { "id": "integration", "name": "Additional integration", "desc": "A service with a documented API or embed, such as a mailing list or chat widget, beyond those in your tier.", "icon": "link", "price": 2500, "unit": "each", "billing": "one-time", "maxQty": 10,
+      "allowance": { "lite": 0, "starter": 0, "growth": 2, "signature": 5 },
+      "limits": { "lite": { "max": 0, "over": "upgrade" }, "starter": { "max": 1, "over": "upgrade" }, "growth": { "max": 4, "over": "upgrade" }, "signature": { "max": 5, "over": "quote" } },
+      "reason": "More integrations than this tier allows are scoped separately." },
+    { "id": "advanced-analytics", "name": "Advanced analytics", "desc": "Event tracking, conversion goals, consent setup, and a reporting dashboard.", "icon": "activity", "price": 3500, "unit": "per site", "billing": "one-time", "maxQty": 1 }
+  ]
+}

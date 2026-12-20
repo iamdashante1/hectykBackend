@@ -1,0 +1,26 @@
+import { Router } from 'express';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import * as c from '../controllers/desk.js';
+
+// ---- support ----
+export const supportRouter = Router();
+supportRouter.use(requireAuth);
+supportRouter.post('/', c.postSupport);
+supportRouter.get('/', c.getSupport);
+supportRouter.post('/:id/resolve', requireRole('admin', 'team'), c.postByIdResolve);
+
+// ---- notifications (always the caller's own) ----
+export const notificationsRouter = Router();
+notificationsRouter.use(requireAuth);
+notificationsRouter.get('/', c.getNotifications);
+notificationsRouter.post('/read-all', c.postNotificationsReadAll);
+notificationsRouter.post('/:id/read', c.postNotificationsByIdRead);
+
+// ---- meetings ----
+export const meetingsRouter = Router();
+meetingsRouter.use(requireAuth);
+meetingsRouter.post('/', c.postMeetings);
+meetingsRouter.get('/', c.getMeetings);
+meetingsRouter.post('/schedule', requireRole('admin', 'team'), c.postMeetingsSchedule);
+meetingsRouter.post('/:id/confirm', requireRole('admin', 'team'), c.postMeetingsByIdConfirm);
+meetingsRouter.post('/:id/cancel', c.postMeetingsByIdCancel);

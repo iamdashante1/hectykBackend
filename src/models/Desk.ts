@@ -1,0 +1,48 @@
+import { Schema, model } from 'mongoose';
+
+const supportSchema = new Schema(
+  {
+    ref: { type: String, required: true, unique: true },
+    clerkUserId: { type: String, required: true, index: true },
+    email: { type: String, required: true }, // read from Clerk on the server, never taken from the request
+    subject: { type: String, required: true, trim: true, maxlength: 200 },
+    message: { type: String, required: true, trim: true, maxlength: 5000 },
+    status: { type: String, enum: ['open', 'resolved'], default: 'open', index: true },
+    resolvedAt: Date,
+  },
+  { timestamps: true },
+);
+supportSchema.index({ clerkUserId: 1, createdAt: -1 });
+supportSchema.index({ status: 1, createdAt: -1 });
+export const SupportRequest = model('SupportRequest', supportSchema);
+
+const notificationSchema = new Schema(
+  {
+    clerkUserId: { type: String, required: true },
+    title: { type: String, required: true, maxlength: 200 },
+    body: { type: String, maxlength: 500 },
+    url: { type: String, maxlength: 300 }, // an in-app path such as /portal/invoices/<id>
+    readAt: Date,
+  },
+  { timestamps: true },
+);
+notificationSchema.index({ clerkUserId: 1, createdAt: -1 });
+export const Notification = model('Notification', notificationSchema);
+
+const meetingSchema = new Schema(
+  {
+    clerkUserId: { type: String, required: true, index: true },
+    email: { type: String, required: true },
+    title: { type: String, required: true, trim: true, maxlength: 200 },
+    kind: { type: String, enum: ['video', 'phone', 'in-person'], default: 'video' },
+    note: { type: String, trim: true, maxlength: 1000 },
+    status: { type: String, enum: ['requested', 'confirmed', 'cancelled'], default: 'requested', index: true },
+    startsAt: Date,
+    durationMinutes: Number,
+    timezone: String,
+  },
+  { timestamps: true },
+);
+meetingSchema.index({ clerkUserId: 1, createdAt: -1 });
+meetingSchema.index({ status: 1, startsAt: 1 }); // reminders (jobs/meetingReminders.ts)
+export const Meeting = model('Meeting', meetingSchema);

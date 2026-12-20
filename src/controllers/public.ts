@@ -1,0 +1,110 @@
+import type { RequestHandler } from 'express';
+import { getAuth } from '@clerk/express';
+import { env } from '../config/env.js';
+import { clerkConfigured } from '../middleware/auth.js';
+import { Inquiry } from '../models/Inquiry.js';
+import { Subscriber } from '../models/Subscriber.js';
+import { INQUIRY_SUBJECTS, inquirySchema, newsletterSchema } from '../schemas/public.js';
+import { sendTemplate, teamAddress, type SendResult } from '../services/email.js';
+import { notifyStaff } from '../services/push.js';
+import { sendPage } from '../lib/page.js';
+import { sendWelcome, unsubscribeTokenValid } from '../services/newsletter.js';
+import { logger } from '../lib/logger.js';
+import { clientErrorSchema } from '../schemas/public.js';
+
+/** Handlers for routes/public.ts (wiring, paths and middleware live there). */
+
+export const SUBJECT_LABEL: Record<(typeof INQUIRY_SUBJECTS)[number], string> = { general: 'General question', website: 'Website or web app', ai: 'AI & automation', strategy: 'Strategy & consulting', partnership: 'Ongoing partnership', existing: 'Existing project or billing', other: 'Something else' };
+
+
+export const unsubTarget = (req: import('express').Request) => {
+  const s = String(req.query.s ?? ''), t = req.query.t;
+  return /^[a-f0-9]{24}$/i.test(s) && unsubscribeTokenValid(s, t) ? s : null;
+};
+
+export const home = { href: env.APP_URL, label: 'Go to hectyk.com' };
+
+export const postInquiries: RequestHandler = async (req, res, next) => {
+  try {
+    const body = inquirySchema.parse(req.body);
+    const clerkUserId = clerkConfigured ? getAuth(req).userId ?? undefined : undefined;
+    const doc = await Inquiry.create({ ...body, clerkUserId });
+    await notifyStaff({ title: `New enquiry from ${body.name}`, body: body.message.slice(0, 140), url: `/(app)/enquiry/${doc.id}` });
+
+    // Emails run after the inquiry is stored, so a mail failure never loses the message.
+    const to = teamAddress();
+    const internal: SendResult = to
+      ? await sendTemplate({
+          to,
+          replyTo: body.email,
+          template: 'inquiry-internal',
+          data: { client_full_name: body.name, email: body.email, message: body.subject ? `Subject: ${SUBJECT_LABEL[body.subject]}
+
+${body.message}` : body.message },
+          idempotencyKey: `inquiry-internal-${doc.id}`,
+        })
+      : { status: 'skipped', reason: 'no team address configured' };
+    // The auto-reply promises a response time, so it is only sent once the owner has configured one.
+    const ack: SendResult = env.INQUIRY_RESPONSE_WINDOW
+      ? await sendTemplate({
+          to: body.email,
+          template: 'inquiry-received',
+          data: {
+            client_name: body.name.split(/\s+/)[0] ?? body.name,
+            message: body.message,
+            response_window: env.INQUIRY_RESPONSE_WINDOW,
+            dashboard_url: `${env.APP_URL}/sign-up`,
+          },
+          idempotencyKey: `inquiry-ack-${doc.id}`,
+        })
+      : { status: 'skipped', reason: 'INQUIRY_RESPONSE_WINDOW not configured' };
+    const record = (r: SendResult) => ({
+      status: r.status,
+      providerId: r.status === 'accepted' ? r.providerId : undefined,
+      error: r.status === 'failed' ? r.error : r.status === 'skipped' ? r.reason : undefined,
+    });
+    doc.notification = record(internal);
+    doc.acknowledgement = record(ack);
+    await doc.save();
+    res.status(201).json({ data: { id: doc.id } });
+  } catch (e) { next(e); }
+};
+
+export const postNewsletter: RequestHandler = async (req, res, next) => {
+  try {
+    const { email } = newsletterSchema.parse(req.body);
+    // Idempotent: re-subscribing the same address succeeds without creating a duplicate. Someone who unsubscribed
+    // and signs up again is subscribed again (they asked to, here).
+    const before = await Subscriber.findOne({ email: email.toLowerCase() });
+    const sub = await Subscriber.findOneAndUpdate(
+      { email: email.toLowerCase() },
+      { $set: { status: 'subscribed' }, $unset: { unsubscribedAt: 1 }, $setOnInsert: { email: email.toLowerCase() } },
+      { upsert: true, returnDocument: 'after' },
+    );
+    const fresh = !before || before.status === 'unsubscribed';
+    if (fresh && sub) await sendWelcome(sub.id, sub.email);
+    res.status(201).json({ data: { subscribed: true } });
+  } catch (e) { next(e); }
+};
+
+export const getNewsletterUnsubscribe: RequestHandler = async (req, res) => {
+  const id = unsubTarget(req);
+  if (!id) return sendPage(res, 404, { title: 'This link isn’t valid', body: 'Check you used the whole link from the email, or reply to any newsletter and we’ll remove you.', tone: 'warn', link: home });
+  const sub = await Subscriber.findById(id).catch(() => null);
+  if (!sub || sub.status === 'unsubscribed') return sendPage(res, 200, { title: 'You’re unsubscribed', body: 'You won’t receive any more newsletter emails from Hectyk.', link: home });
+  sendPage(res, 200, { title: 'Unsubscribe from Hectyk’s newsletter?', body: `${sub.email} will stop receiving “Notes from the studio”.`, form: { action: req.originalUrl, label: 'Unsubscribe' } });
+};
+
+export const postNewsletterUnsubscribe: RequestHandler = async (req, res) => {
+  const id = unsubTarget(req);
+  if (!id) return sendPage(res, 404, { title: 'This link isn’t valid', body: 'Reply to any newsletter and we’ll remove you.', tone: 'warn', link: home });
+  await Subscriber.updateOne({ _id: id, status: { $ne: 'unsubscribed' } }, { status: 'unsubscribed', unsubscribedAt: new Date() }).catch(() => {});
+  sendPage(res, 200, { title: 'You’re unsubscribed', body: 'You won’t receive any more newsletter emails from Hectyk. Changed your mind? Sign up again any time at hectyk.com.', link: home });
+};
+
+export const postClientErrors: RequestHandler = (req, res) => {
+  const parsed = clientErrorSchema.safeParse(req.body);
+  if (!parsed.success) return void res.status(204).end(); // beacons can't act on errors; just drop malformed ones
+  logger.error({ source: 'client', ...parsed.data });
+  res.status(204).end();
+};

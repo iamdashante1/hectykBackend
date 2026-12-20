@@ -1,0 +1,75 @@
+import { Schema, model } from 'mongoose';
+
+export const DELIVERY_STATUSES = ['awaiting_info', 'scheduled', 'in_progress', 'awaiting_approval', 'delivered', 'blocked'] as const;
+
+const milestoneSchema = new Schema({ title: { type: String, required: true, trim: true, maxlength: 200 }, done: { type: Boolean, default: false } }, { _id: false });
+
+const projectSchema = new Schema(
+  {
+    clerkUserId: { type: String, required: true, index: true }, // the client who owns it
+    name: { type: String, required: true, trim: true, maxlength: 200 },
+    tierId: { type: String },
+    quoteId: { type: Schema.Types.ObjectId, ref: 'Quote' },
+    status: { type: String, enum: ['pitch', 'onboarding', 'design', 'build', 'review', 'launched', 'paused', 'declined'], default: 'onboarding' },
+    milestones: { type: [milestoneSchema], default: [] },
+  },
+  { timestamps: true },
+);
+projectSchema.index({ clerkUserId: 1, createdAt: -1 }); // a client's project list
+projectSchema.index({ status: 1, createdAt: -1 }); // staff queues by status
+export const Project = model('Project', projectSchema);
+
+// A purchased add-on becomes a delivery obligation the team has to work through, not just a line on an invoice.
+const deliverySchema = new Schema(
+  {
+    clerkUserId: { type: String, required: true, index: true },
+    quoteId: { type: Schema.Types.ObjectId, ref: 'Quote', required: true },
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project' },
+    addonId: { type: String, required: true },
+    name: { type: String, required: true },
+    qty: { type: Number, required: true },
+    billing: { type: String, enum: ['one-time', 'monthly'], required: true },
+    status: { type: String, enum: DELIVERY_STATUSES, default: 'awaiting_info', index: true },
+    note: { type: String, trim: true, maxlength: 1000 },
+  },
+  { timestamps: true },
+);
+deliverySchema.index({ clerkUserId: 1, createdAt: -1 });
+export const DeliveryItem = model('DeliveryItem', deliverySchema);
+
+const onboardingSchema = new Schema(
+  {
+    clerkUserId: { type: String, required: true, unique: true },
+    step: { type: Number, default: 0, min: 0, max: 50 },
+    answers: { type: Map, of: String, default: {} },
+    // The longer, later questions (brand, features, files...). Editable any time, unlike `answers` which are final once submitted.
+    details: { type: Map, of: String, default: {} },
+    completedAt: Date,
+  },
+  { timestamps: true },
+);
+export const Onboarding = model('Onboarding', onboardingSchema);
+
+/** The ten Nimbus Crew mascots a client can choose as their guide (ids match the website's crew data). */
+export const MASCOTS = ['nimbus', 'noxie', 'yuki', 'plink', 'sol', 'nova', 'zap', 'wisp', 'iris', 'luna'] as const;
+
+/** A person's own look and feel for the portal. One record per signed-in user, so team members have theirs too. */
+const preferenceSchema = new Schema(
+  {
+    clerkUserId: { type: String, required: true, unique: true },
+    mascot: { type: String, enum: MASCOTS }, // unset until the person chooses a guide
+    preferredName: { type: String, trim: true, maxlength: 60, default: '' },
+    theme: { type: String, enum: ['light', 'dark', 'system'], default: 'system' },
+    motion: { type: String, enum: ['system', 'reduce', 'full'], default: 'system' },
+    text: { type: Number, enum: [100, 115, 130], default: 100 },
+    contrast: { type: String, enum: ['system', 'more'], default: 'system' },
+    links: { type: Boolean, default: false },
+    emails: {
+      updates: { type: Boolean, default: true },
+      meetings: { type: Boolean, default: true },
+      invoices: { type: Boolean, default: true },
+    },
+  },
+  { timestamps: true },
+);
+export const Preference = model('Preference', preferenceSchema);

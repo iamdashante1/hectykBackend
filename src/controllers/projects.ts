@@ -1,0 +1,174 @@
+import type { RequestHandler } from 'express';
+import { z } from 'zod';
+import { HttpError, notFound } from '../lib/errors.js';
+import { idParam, isStaff, ownerOf, scopeUserId } from '../lib/access.js';
+import { DELIVERY_STATUSES, DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
+import { notify } from '../services/notify.js';
+import { audit } from '../lib/audit.js';
+import { portalLink } from '../lib/links.js';
+import { notifyStaff, pushNotification } from '../services/push.js';
+import { describeUsers } from '../services/identity.js';
+import { SERVICE_DEFAULT, detailsSaveSchema, onboardingSaveSchema, submitProblems } from '../schemas/onboarding.js';
+import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../services/clientUpdates.js';
+import { milestones, preferencesSchema } from '../schemas/projects.js';
+
+/** Handlers for routes/projects.ts (wiring, paths and middleware live there). */
+/** A pitch or declined pitch isn't the client's project yet: no client messages. */
+export const SILENT_STATUSES = new Set(['pitch', 'declined']);
+
+export const getProjects: RequestHandler = async (req, res, next) => {
+  try {
+    const all = isStaff(req) && typeof req.query.clientId !== 'string'; // staff see every client's projects
+    res.json({ data: await Project.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(200) });
+  } catch (e) { next(e); }
+};
+
+export const getById: RequestHandler = async (req, res, next) => {
+  try {
+    const p = await Project.findById(idParam(req));
+    if (!p || (!isStaff(req) && p.clerkUserId !== ownerOf(req))) throw notFound('Project');
+    res.json({ data: p });
+  } catch (e) { next(e); }
+};
+
+export const postProjects: RequestHandler = async (req, res, next) => {
+  try {
+    const b = z.object({ clerkUserId: z.string().min(1), name: z.string().trim().min(1).max(200), tierId: z.string().max(40).optional(), clientEmail: z.string().email().optional(), milestones: milestones.default([]), status: z.enum(['pitch', 'onboarding']).default('onboarding') }).parse(req.body);
+    const p = await Project.create({ clerkUserId: b.clerkUserId, name: b.name, tierId: b.tierId, milestones: b.milestones, status: b.status });
+    const pitch = b.status === 'pitch';
+    if (!pitch) await pushNotification(b.clerkUserId, { title: `Project created: ${p.name}`, url: `/portal/projects/${p.id}` });
+    await audit(req, 'project.create', p.id, pitch ? `Pitch "${p.name}" created` : `Project "${p.name}" created`);
+    if (b.clientEmail && !pitch) await notify({ to: b.clientEmail, recipientId: b.clerkUserId, template: 'project-created', data: { project_name: p.name, project_url: portalLink(`/projects/${p.id}`) }, dedupeKey: `project-created-${p.id}` });
+    res.status(201).json({ data: p });
+  } catch (e) { next(e); }
+};
+
+export const patchById: RequestHandler = async (req, res, next) => {
+  try {
+    const b = z.object({ status: z.enum(['pitch', 'onboarding', 'design', 'build', 'review', 'launched', 'paused', 'declined']).optional(), milestones: milestones.optional() }).parse(req.body);
+    const p = await Project.findById(idParam(req));
+    if (!p) throw notFound('Project');
+    const before = p.status;
+    const beforeMilestones = p.milestones.map((m) => ({ title: m.title, done: m.done }));
+    if (b.status) p.status = b.status;
+    if (b.milestones) p.set('milestones', b.milestones);
+    await p.save();
+    if (b.status) await projectStatusChanged(p, before, b.status);
+    if (b.milestones && !SILENT_STATUSES.has(p.status)) await milestonesCompleted(p, beforeMilestones);
+    await audit(req, 'project.update', p.id, b.status && b.status !== before ? `${p.name} moved to ${b.status}` : `${p.name} milestones updated`);
+    res.json({ data: p });
+  } catch (e) { next(e); }
+};
+
+export const getDelivery: RequestHandler = async (req, res, next) => {
+  try {
+    const all = isStaff(req) && typeof req.query.clientId !== 'string';
+    res.json({ data: await DeliveryItem.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(300) });
+  } catch (e) { next(e); }
+};
+
+export const patchDeliveryById: RequestHandler = async (req, res, next) => {
+  try {
+    const b = z.object({ status: z.enum(DELIVERY_STATUSES), note: z.string().trim().max(1000).optional() }).parse(req.body);
+    const d = await DeliveryItem.findById(idParam(req));
+    if (!d) throw notFound('Delivery item');
+    const beforeStatus = d.status;
+    d.status = b.status;
+    if (b.note !== undefined) d.note = b.note;
+    await d.save();
+    await pushNotification(d.clerkUserId, { title: `${d.name}: ${b.status.replace(/_/g, ' ')}`, body: d.note ?? undefined, url: '/portal/projects' });
+    await deliveryChanged(d, beforeStatus, b.status);
+    await audit(req, 'delivery.update', d.id, `${d.name} → ${b.status.replace(/_/g, ' ')}`);
+    res.json({ data: d });
+  } catch (e) { next(e); }
+};
+
+export const getOnboarding: RequestHandler = async (req, res, next) => {
+  try { res.json({ data: await Onboarding.findOne({ clerkUserId: ownerOf(req) }) }); } catch (e) { next(e); }
+};
+
+export const putOnboarding: RequestHandler = async (req, res, next) => {
+  try {
+    const b = onboardingSaveSchema.parse(req.body);
+    const doc = await Onboarding.findOneAndUpdate(
+      { clerkUserId: ownerOf(req), completedAt: { $exists: false } },
+      { $set: { step: b.step, answers: b.answers } },
+      { upsert: true, returnDocument: 'after' },
+    ).catch(() => null);
+    // A completed onboarding is final: it is not silently reopened by a later save.
+    if (!doc) return void res.status(409).json({ error: { code: 'already_completed', message: 'Onboarding has already been submitted' } });
+    res.json({ data: doc });
+  } catch (e) { next(e); }
+};
+
+export const getOnboardingDetails: RequestHandler = async (req, res, next) => {
+  try {
+    const doc = await Onboarding.findOne({ clerkUserId: ownerOf(req) });
+    res.json({ data: { answers: doc?.details ?? {}, onboardingAnswers: doc?.answers ?? {} } });
+  } catch (e) { next(e); }
+};
+
+export const putOnboardingDetails: RequestHandler = async (req, res, next) => {
+  try {
+    const b = detailsSaveSchema.parse(req.body);
+    const doc = await Onboarding.findOneAndUpdate({ clerkUserId: ownerOf(req) }, { $set: { details: b.answers } }, { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true });
+    res.json({ data: { answers: doc.details } });
+  } catch (e) { next(e); }
+};
+
+export const postOnboardingComplete: RequestHandler = async (req, res, next) => {
+  try {
+    const owner = ownerOf(req);
+    const current = await Onboarding.findOne({ clerkUserId: owner, completedAt: { $exists: false } });
+    if (!current) throw notFound('Onboarding in progress');
+    const answers = current.answers as unknown as Map<string, string>;
+    const missing = submitProblems((k) => answers.get(k)); // the questions onboarding asks (schemas/onboarding.ts)
+    if (missing.length) throw new HttpError(422, 'incomplete', `Still needed: ${missing.join(', ')}`);
+
+    // Not asked in onboarding: the project type defaults to Website, and the main contact and email come from the
+    // account. What the client typed wins; Clerk being unavailable just leaves them as sent.
+    const fill: Record<string, string> = {};
+    if (!answers.get('service')?.trim()) fill['answers.service'] = SERVICE_DEFAULT;
+    if (!answers.get('contact')?.trim() || !answers.get('email')?.trim()) {
+      const who = (await describeUsers([owner]))[owner];
+      if (who?.name && !answers.get('contact')?.trim()) fill['answers.contact'] = who.name;
+      if (who?.email && !answers.get('email')?.trim()) fill['answers.email'] = who.email;
+    }
+    const doc = await Onboarding.findOneAndUpdate({ clerkUserId: owner, completedAt: { $exists: false } }, { $set: { ...fill, completedAt: new Date() } }, { returnDocument: 'after' });
+    if (!doc) throw notFound('Onboarding in progress');
+
+    // The page tells the client their answers go to the team for review: make sure the team hears about it.
+    const org = (doc.answers as unknown as Map<string, string>).get('org') ?? 'A client';
+    await notifyStaff({ title: `Onboarding submitted: ${org}`, body: 'Their answers are ready to review.', url: `/(app)/client/${owner}` });
+    await audit(req, 'onboarding.complete', doc.id, `Onboarding submitted for ${org}`);
+    res.json({ data: doc });
+  } catch (e) { next(e); }
+};
+
+/** Staff: a client's onboarding answers and later project details, read-only. */
+export const getStaffOnboarding: RequestHandler = async (req, res, next) => {
+  try {
+    const id = z.string().min(1).max(100).parse(req.params.clerkUserId);
+    const doc = await Onboarding.findOne({ clerkUserId: id }).select('answers details step completedAt updatedAt').lean();
+    if (!doc) throw notFound('Onboarding');
+    res.json({ data: { answers: doc.answers ?? {}, details: doc.details ?? {}, step: doc.step, completedAt: doc.completedAt ?? null, updatedAt: doc.updatedAt } });
+  } catch (e) { next(e); }
+};
+
+export const getPreferences: RequestHandler = async (req, res, next) => {
+  try { res.json({ data: await Preference.findOne({ clerkUserId: req.principal!.clerkUserId }) }); } catch (e) { next(e); }
+};
+
+export const putPreferences: RequestHandler = async (req, res, next) => {
+  try {
+    const b = preferencesSchema.parse(req.body);
+    // Dotted keys so a partial save of `emails` changes only the flags that were sent.
+    const set: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(b)) {
+      if (k === 'emails') for (const [ek, ev] of Object.entries(v as Record<string, boolean>)) set[`emails.${ek}`] = ev;
+      else set[k] = v;
+    }
+    const doc = await Preference.findOneAndUpdate({ clerkUserId: req.principal!.clerkUserId }, { $set: set }, { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true });
+    res.json({ data: doc });
+  } catch (e) { next(e); }
+};

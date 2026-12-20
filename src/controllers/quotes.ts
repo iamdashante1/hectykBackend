@@ -1,0 +1,137 @@
+import type { RequestHandler } from 'express';
+import { z } from 'zod';
+import { catalog, priceQuote } from '../catalog/index.js';
+import { checkFit, quoteTriggers } from '../catalog/recommend.js';
+import { HttpError, notFound, unauthorized } from '../lib/errors.js';
+import { idParam, isStaff } from '../lib/access.js';
+import { Invoice } from '../models/Invoice.js';
+import { Quote } from '../models/Quote.js';
+import { DeliveryItem, Project } from '../models/Work.js';
+import { formatRef, nextSeq } from '../models/Counter.js';
+import { notify } from '../services/notify.js';
+import { pushNotification } from '../services/push.js';
+import { teamAddress } from '../services/email.js';
+import { audit } from '../lib/audit.js';
+import { notifyStaff } from '../services/push.js';
+import { requestSchema } from '../schemas/quotes.js';
+
+/** Handlers for routes/quotes.ts (wiring, paths and middleware live there). */
+
+export const money = (n: number) => `J$${n.toLocaleString('en-US')}`;
+
+export const summary = (q: { id: string; number: string; oneTimeTotal: number; monthlyTotal: number; currency?: string | null; lines: unknown; estimateKind?: string | null }) =>
+  ({ id: q.id, number: q.number, oneTimeTotal: q.oneTimeTotal, monthlyTotal: q.monthlyTotal, currency: q.currency, lines: q.lines, estimateKind: q.estimateKind });
+
+export const NEXT: Record<string, string[]> = { requested: ['proposed', 'declined'], proposed: ['accepted', 'declined', 'expired'], accepted: ['declined'] };
+
+export const getCatalog: RequestHandler = (_req, res) => res.json({ data: catalog });
+
+// Anyone may ask for a quote. The prices are decided here; the browser only names a tier and quantities.
+export const postQuotes: RequestHandler = async (req, res, next) => {
+  try {
+    const b = requestSchema.parse(req.body);
+    // A configurator submission (it carries answers) belongs to a signed-in client; the plain add-on request stays open.
+    if (b.answers && !req.principal) throw unauthorized();
+    // A repeated submit (double click, retry) returns the quote already made instead of creating a second one.
+    if (b.idempotencyKey) {
+      const dup = await Quote.findOne({ idempotencyKey: b.idempotencyKey });
+      if (dup) return void res.status(200).json({ data: summary(dup) });
+    }
+    // Prices changed since the client last saw them: make them look again rather than commit to a number they did not see.
+    if (b.catalogVersion !== undefined && b.catalogVersion !== catalog.version)
+      throw new HttpError(409, 'catalog_changed', 'Our prices have been updated since you started. Please review your estimate.');
+    const fit = b.answers ? checkFit(b.answers, b.tierId) : null;
+    if (fit) throw new HttpError(422, fit.code, fit.message);
+    if (b.carePlanId && !catalog.carePlans.some((c) => c.id === b.carePlanId)) throw new HttpError(422, 'invalid_care_plan', 'Unknown care plan');
+    const care = catalog.carePlans.find((c) => c.id === b.carePlanId);
+    const priced = priceQuote(b.tierId, b.items, { growthModule: b.growthModule });
+    const triggers = b.answers ? quoteTriggers(b.answers, priced.tier.id) : [];
+    const estimateKind = priced.estimateKind === 'fixed' && triggers.length ? 'from' : priced.estimateKind;
+    const quote = await Quote.create({
+      number: formatRef('Q', await nextSeq('quote')),
+      tierId: priced.tier.id, lines: priced.lines, oneTimeTotal: priced.oneTimeTotal, monthlyTotal: priced.monthlyTotal,
+      catalogVersion: catalog.version, contact: { name: b.name, email: b.email }, message: b.message,
+      clerkUserId: req.principal?.clerkUserId,
+      estimateKind, answers: b.answers, growthModule: b.growthModule, carePlanId: care?.id, included: priced.included, needsQuote: priced.needsQuote, triggers,
+      idempotencyKey: b.idempotencyKey,
+    });
+    await notifyStaff({ title: `New quote ${quote.number}`, body: `${b.name} · ${priced.tier.name}`, url: `/(app)/proposal/${quote.id}` });
+    const to = teamAddress();
+    if (to) {
+      const lines = priced.lines.map((l) => `${l.name} × ${l.qty}: ${money(l.lineTotal)}${l.billing === 'monthly' ? ' /month' : ''}`).join('\n');
+      const extra = [
+        priced.included.length ? `Already included: ${priced.included.map((i) => `${i.name} × ${i.qty}`).join(', ')}` : '',
+        [...priced.needsQuote.map((n) => `${n.name} × ${n.qty}: ${n.reason}`), ...triggers.map((t) => t.reason)].length
+          ? `Needs scoping:\n${[...priced.needsQuote.map((n) => `${n.name} × ${n.qty}: ${n.reason}`), ...triggers.map((t) => t.reason)].join('\n')}` : '',
+        care ? `Asked about care plan: ${care.name} (from ${money(care.fromMonthly)} / month, not in the total)` : '',
+        b.answers ? `Answers: ${JSON.stringify(b.answers)}` : '',
+      ].filter(Boolean).join('\n');
+      await notify({
+        to, template: 'inquiry-internal',
+        data: { client_full_name: b.name, email: b.email, message: `Quote ${quote.number} (${priced.tier.name}, ${estimateKind === 'fixed' ? 'fixed estimate' : 'from'})\n${lines}\nOne-time ${money(priced.oneTimeTotal)}${priced.monthlyTotal ? `, monthly ${money(priced.monthlyTotal)}` : ''}\n${extra}\n\n${b.message ?? ''}`.trim() },
+        dedupeKey: `quote-internal-${quote.id}`,
+      });
+    }
+    res.status(201).json({ data: summary(quote) });
+  } catch (e) { next(e); }
+};
+
+// Clients see quotes tied to their account; staff see all.
+export const getQuotes: RequestHandler = async (req, res, next) => {
+  try {
+    const filter: Record<string, unknown> = isStaff(req) ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: req.principal!.clerkUserId };
+    res.json({ data: await Quote.find(filter).sort({ createdAt: -1 }).limit(100) });
+  } catch (e) { next(e); }
+};
+
+export const getById: RequestHandler = async (req, res, next) => {
+  try {
+    const q = await Quote.findById(idParam(req));
+    if (!q || (!isStaff(req) && q.clerkUserId !== req.principal!.clerkUserId)) throw notFound('Quote');
+    res.json({ data: q });
+  } catch (e) { next(e); }
+};
+
+export const patchByIdStatus: RequestHandler = async (req, res, next) => {
+  try {
+    const { status } = z.object({ status: z.enum(['proposed', 'accepted', 'declined', 'expired']) }).parse(req.body);
+    const q = await Quote.findById(idParam(req));
+    if (!q) throw notFound('Quote');
+    if (!(NEXT[q.status] ?? []).includes(status)) throw new HttpError(409, 'invalid_state', `A ${q.status} quote cannot become ${status}`);
+    q.status = status;
+    await q.save();
+    await pushNotification(q.clerkUserId ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal' });
+    await audit(req, 'quote.status', q.id, `${q.number} marked ${status}`);
+    res.json({ data: q });
+  } catch (e) { next(e); }
+};
+
+// Accepted quote -> draft invoice + a delivery item per add-on + a project. Runs once: the status flip is the guard.
+export const postByIdConvert: RequestHandler = async (req, res, next) => {
+  try {
+    const b = z.object({ clerkUserId: z.string().min(1).optional(), projectName: z.string().trim().min(1).max(200), dueDays: z.number().int().min(1).max(120).default(14) }).parse(req.body);
+    const id = idParam(req);
+    const existing = await Quote.findById(id);
+    if (!existing) throw notFound('Quote');
+    const owner = existing.clerkUserId || b.clerkUserId;
+    if (!owner) throw new HttpError(422, 'owner_required', 'This quote is not linked to an account; supply clerkUserId');
+    const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { status: 'converted' }, { returnDocument: 'after' });
+    if (!q) throw new HttpError(409, 'invalid_state', 'Only an accepted quote that has not been converted can be converted');
+
+    // Invoices hold minor units (x100) so they line up with the payment provider; recurring lines are not invoiced here.
+    const contact = q.contact!;
+    const oneTime = q.lines.filter((l) => l.billing === 'one-time');
+    const invoice = await Invoice.create({
+      number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: contact.name, clientEmail: contact.email, currency: q.currency,
+      lineItems: oneTime.map((l) => ({ description: l.qty > 1 ? `${l.name} × ${l.qty}` : l.name, quantity: 1, unitAmount: l.lineTotal * 100 })),
+      total: q.oneTimeTotal * 100, status: 'draft', dueDate: new Date(Date.now() + b.dueDays * 864e5),
+    });
+    const project = await Project.create({ clerkUserId: owner, name: b.projectName, tierId: q.tierId, quoteId: q._id });
+    const addons = q.lines.filter((l) => l.kind === 'addon');
+    await DeliveryItem.insertMany(addons.map((l) => ({ clerkUserId: owner, quoteId: q._id, projectId: project._id, addonId: l.id, name: l.name, qty: l.qty, billing: l.billing })));
+    q.invoiceId = invoice._id; q.projectId = project._id;
+    await q.save();
+    await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" and draft ${invoice.number}`);
+    res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice.id, projectId: project.id, deliveryItems: addons.length, recurringNotInvoiced: q.lines.filter((l) => l.billing === 'monthly').map((l) => l.id) } });
+  } catch (e) { next(e); }
+};

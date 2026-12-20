@@ -1,0 +1,100 @@
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import mongoose from 'mongoose';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../middleware/auth.js', async () => {
+  const { unauthorized, forbidden } = await import('../lib/errors.js');
+  return {
+    clerkConfigured: true,
+    authenticate: (_q: unknown, _s: unknown, next: () => void) => next(),
+    optionalAuth: (req: any, _s: unknown, next: () => void) => { const id = req.header('x-test-user'); if (id) req.principal = { clerkUserId: id, role: 'client' }; next(); },
+    requireAuth: (req: any, _s: unknown, next: (e?: unknown) => void) => {
+      const id = req.header('x-test-user');
+      if (!id) return next(unauthorized());
+      req.principal = { clerkUserId: id, role: req.header('x-test-role') ?? 'client' };
+      next();
+    },
+    ownerOrStaff: (_q: unknown, _s: unknown, next: () => void) => next(),
+    requireRole: (...roles: string[]) => (req: any, _s: unknown, next: (e?: unknown) => void) =>
+      roles.includes(req.principal?.role) ? next() : next(forbidden()),
+  };
+});
+
+let mongod: MongoMemoryServer;
+let app: import('express').Express;
+let version = 0;
+const alice = { 'x-test-user': 'user_alice' };
+
+beforeAll(async () => {
+  mongod = await MongoMemoryServer.create();
+  process.env.MONGODB_URI = mongod.getUri();
+  await mongoose.connect(mongod.getUri());
+  app = (await import('../app.js')).createApp();
+  version = (await request(app).get('/api/catalog')).body.data.version;
+}, 120_000);
+afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+const price = (body: object) => request(app).post('/api/configurator/price').set(alice).send(body);
+
+describe('configurator preview carries the same answers as the final send', () => {
+  it('flags a tier that is too small for the page count, so Send is never the first to say so', async () => {
+    const r = await price({ tierId: 'signature', items: [], answers: { pages: 40, store: false, booking: 'none' } });
+    expect(r.body.data.issues.map((i: { code: string }) => i.code)).toContain('tier_too_small');
+  });
+
+  it('shows a store on Momentum as "from" (scoped) rather than a fixed price', async () => {
+    const plain = await price({ tierId: 'growth', items: [], growthModule: 'forms', answers: { pages: 8, store: false, booking: 'none' } });
+    const store = await price({ tierId: 'growth', items: [], growthModule: 'store', answers: { pages: 8, store: true, booking: 'none' } });
+    expect(plain.body.data.estimateKind).toBe('fixed');
+    expect(store.body.data.estimateKind).toBe('from');
+  });
+});
+
+describe('sending the same configuration twice, then a changed one', () => {
+  const send = (extra: object, key: string) => request(app).post('/api/quotes').set(alice).send({
+    tierId: 'growth', items: [], growthModule: 'forms', name: 'Alice', email: 'alice@example.com', consent: true,
+    answers: { pages: 8, store: false, booking: 'none' }, catalogVersion: version, idempotencyKey: key, ...extra,
+  });
+
+  it('returns the quote already made for an identical retry', async () => {
+    const a = await send({ message: 'same' }, 'cfg-nonce-aaaa1111');
+    const b = await send({ message: 'same' }, 'cfg-nonce-aaaa1111');
+    expect(a.status).toBe(201);
+    expect(b.body.data.number).toBe(a.body.data.number);
+  });
+
+  it('makes a new quote when the content (and so the key) changed', async () => {
+    const a = await send({ message: 'first' }, 'cfg-nonce-bbbb2222');
+    const b = await send({ message: 'changed my mind' }, 'cfg-nonce-cccc3333');
+    expect(b.body.data.number).not.toBe(a.body.data.number);
+  });
+});
+
+describe('care plans come from the catalogue and are recorded, not priced', () => {
+  const send = (extra: object, key: string) => request(app).post('/api/quotes').set(alice).send({
+    tierId: 'growth', items: [], growthModule: 'forms', name: 'Alice', email: 'alice@example.com', consent: true,
+    answers: { pages: 8, store: false, booking: 'none' }, catalogVersion: version, idempotencyKey: key, ...extra,
+  });
+
+  it('serves the plans with their monthly-from prices', async () => {
+    const plans = (await request(app).get('/api/catalog')).body.data.carePlans;
+    expect(plans.map((p: { id: string; fromMonthly: number }) => [p.id, p.fromMonthly])).toEqual([['care', 2500], ['grow', 3500], ['partner', 8500]]);
+  });
+
+  it('stores the chosen plan on the quote without changing any total', async () => {
+    const without = await send({}, 'cfg-care-aaaa0001');
+    const withPlan = await send({ carePlanId: 'grow' }, 'cfg-care-bbbb0002');
+    expect(withPlan.status).toBe(201);
+    expect(withPlan.body.data.oneTimeTotal).toBe(without.body.data.oneTimeTotal);
+    expect(withPlan.body.data.monthlyTotal).toBe(without.body.data.monthlyTotal);
+    const Quote = (await import('../models/Quote.js')).Quote;
+    expect((await Quote.findOne({ number: withPlan.body.data.number }))!.carePlanId).toBe('grow');
+  });
+
+  it('rejects a plan that is not in the catalogue', async () => {
+    const r = await send({ carePlanId: 'platinum' }, 'cfg-care-cccc0003');
+    expect(r.status).toBe(422);
+    expect(r.body.error.code).toBe('invalid_care_plan');
+  });
+});

@@ -1,0 +1,39 @@
+import { payLink, portalLink } from '../lib/links.js';
+import { Invoice } from '../models/Invoice.js';
+import { day, money, notify } from '../services/notify.js';
+import { pushNotification } from '../services/push.js';
+import type { Job } from './runner.js';
+
+const DAY = 864e5;
+
+/**
+ * `due-soon` once, within 3 days of the due date (not for an invoice issued less than a day ago: its own email just went);
+ * `overdue` once, from the day after the due date. Only issued invoices; one of each per invoice (dedupe keys).
+ */
+export const invoiceReminders: Job = {
+  name: 'invoice-reminders',
+  everyMs: 60 * 60_000,
+  async run(now) {
+    const t = now.getTime();
+    const [soon, late] = await Promise.all([
+      Invoice.find({ status: 'issued', dueDate: { $gt: now, $lte: new Date(t + 3 * DAY) }, issuedAt: { $lte: new Date(t - DAY) } }).limit(500),
+      Invoice.find({ status: 'issued', dueDate: { $lte: new Date(t - DAY), $gte: new Date(t - 60 * DAY) } }).limit(500),
+    ]);
+    let sent = 0;
+    for (const inv of soon) {
+      const r = await notify({
+        to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'due-soon', dedupeKey: `due-soon-${inv.id}`,
+        data: { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: payLink(inv.id) ?? portalLink(`/invoices/${inv.id}`) },
+      });
+      if (r.status === 'accepted') sent++;
+    }
+    for (const inv of late) {
+      const r = await notify({
+        to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'overdue', dedupeKey: `overdue-${inv.id}`,
+        data: { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: payLink(inv.id) ?? portalLink(`/invoices/${inv.id}`) },
+      });
+      if (r.status === 'accepted') { sent++; await pushNotification(inv.clerkUserId, { title: `Invoice ${inv.number} is past due`, url: `/portal/invoices/${inv.id}` }); }
+    }
+    return soon.length + late.length ? `checked ${soon.length} due soon, ${late.length} overdue; sent ${sent}` : '';
+  },
+};

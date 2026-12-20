@@ -1,0 +1,54 @@
+import { Router } from 'express';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import * as c from '../controllers/admin.js';
+
+const staffOnly = [requireAuth, requireRole('admin', 'team')];
+
+export const adminRouter = Router();
+adminRouter.use(...staffOnly);
+adminRouter.get('/inquiries', c.getInquiries);
+adminRouter.get('/inquiries/:id', c.getInquiriesById);
+adminRouter.patch('/inquiries/:id', c.patchInquiriesById);
+adminRouter.post('/inquiries/:id/notes', c.postInquiriesByIdNotes);
+adminRouter.post('/inquiries/:id/convert', c.postInquiriesByIdConvert);
+adminRouter.get('/config', c.getConfig);
+adminRouter.post('/clients', c.postClients);
+adminRouter.get('/clients/:id', c.getClientsById);
+adminRouter.patch('/clients/:id', c.patchClientsById);
+adminRouter.post('/clients/:id/link', c.postClientsByIdLink);
+adminRouter.post('/clients/invite', c.postClientsInvite);
+adminRouter.get('/clients/:clientId/notes', c.getClientsByClientIdNotes);
+adminRouter.post('/clients/:clientId/notes', c.postClientsByClientIdNotes);
+adminRouter.patch('/notes/:noteId', c.patchNotesByNoteId);
+adminRouter.delete('/notes/:noteId', c.deleteNotesByNoteId);
+adminRouter.get('/reminders', c.getReminders);
+adminRouter.get('/expenses', c.getExpenses);
+adminRouter.post('/expenses', c.postExpenses);
+adminRouter.patch('/expenses/:id', c.patchExpensesById);
+adminRouter.delete('/expenses/:id', c.deleteExpensesById);
+adminRouter.get('/reports/export.csv', c.getReportsExportCsv);
+adminRouter.get('/audit', c.getAudit);
+adminRouter.get('/contracts', c.getContracts);
+adminRouter.get('/contracts/:id', c.getContractsById);
+adminRouter.post('/contracts', c.postContracts);
+adminRouter.patch('/contracts/:id', c.patchContractsById);
+adminRouter.get('/newsletter', c.getNewsletter);
+adminRouter.post('/newsletter/test', c.postNewsletterTest);
+adminRouter.post('/newsletter/send', c.postNewsletterSend);
+
+// ---------- tasks ----------
+export const tasksRouter = Router();
+tasksRouter.use(...staffOnly);
+tasksRouter.get('/', c.getTasks);
+tasksRouter.get('/:id', c.getTasksById);
+tasksRouter.post('/', c.postTasks);
+tasksRouter.patch('/:id', c.patchTasksById);
+tasksRouter.delete('/:id', c.deleteTasksById);
+tasksRouter.post('/:id/timer/start', c.postTasksByIdTimerStart);
+tasksRouter.post('/:id/timer/stop', c.postTasksByIdTimerStop);
+
+// ---------- device tokens for push ----------
+export const devicesRouter = Router();
+devicesRouter.use(requireAuth);
+devicesRouter.post('/', c.postDevices);
+devicesRouter.delete('/:token', c.deleteDevicesByToken);
