@@ -17,10 +17,18 @@ export async function getUserEmail(clerkUserId: string): Promise<string | null> 
   }
 }
 
-export interface UserSummary { id: string; name: string; email: string }
+/** imageUrl, phone, jobTitle and company are only present when the person added them in Settings → Profile. */
+export interface UserSummary { id: string; name: string; email: string; imageUrl?: string; phone?: string; jobTitle?: string; company?: string }
+/** The optional profile fields the portal saves on the user's own (user-editable) metadata: shown to staff, never trusted for access. */
+export const profileOf = (meta: unknown) => {
+  const p = (meta as { profile?: Record<string, unknown> } | null)?.profile ?? {};
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+  return { phone: text(p.phone, 20), jobTitle: text(p.jobTitle, 80), company: text(p.company, 120) };
+};
 const summarise = (u: Awaited<ReturnType<typeof clerkClient.users.getUser>>): UserSummary => {
   const primary = u.emailAddresses.find((e) => e.id === u.primaryEmailAddressId) ?? u.emailAddresses[0];
-  return { id: u.id, name: [u.firstName, u.lastName].filter(Boolean).join(' '), email: primary?.emailAddress ?? '' };
+  const extra = Object.fromEntries(Object.entries({ imageUrl: u.hasImage ? u.imageUrl : undefined, ...profileOf(u.unsafeMetadata) }).filter(([, v]) => v));
+  return { id: u.id, name: [u.firstName, u.lastName].filter(Boolean).join(' '), email: primary?.emailAddress ?? '', ...extra };
 };
 
 /** Names and emails for a set of account ids, so staff screens show people rather than ids. Empty when Clerk isn't configured. */

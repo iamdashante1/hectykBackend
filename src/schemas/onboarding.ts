@@ -14,7 +14,8 @@ const KINDS: Record<string, Kind> = {
   objectives: 'area', areas: 'chips', pages: 'chips', features: 'chips', integrations: 'text', content: 'choice', priorities: 'chips',
   tools: 'chips', oversight: 'choice', constraints: 'area', appFeatures: 'chips', platforms: 'choice', dataNotes: 'area',
   // business
-  service: 'choice', org: 'text', industry: 'text', desc: 'area', site: 'text', contact: 'text', email: 'text', location: 'text',
+  service: 'choice', org: 'text', industry: 'text', industryOther: 'text', desc: 'area', site: 'text', contact: 'text', email: 'text',
+  location: 'text', city: 'text',
   area: 'text', profiles: 'text', targetDate: 'date',
   // brand
   guidelines: 'choice', colours: 'text', tone: 'choice', admire: 'area', avoid: 'area',
