@@ -89,6 +89,21 @@ export async function findUserByEmail(email: string): Promise<{ id: string; role
 }
 
 /** Sets (or with null, removes) a user's studio role. Other public metadata is kept. */
+/**
+ * Onboarding status on the user's own Clerk record (publicMetadata.onboarded), set when they submit onboarding.
+ * Clerk merges metadata, so the role and anything else stored there are kept.
+ */
+export async function setOnboarded(userId: string): Promise<void> {
+  if (!clerkConfigured) return;
+  await clerkClient.users.updateUserMetadata(userId, { publicMetadata: { onboarded: true } });
+}
+
+/** True when the user's Clerk record says onboarding is done. Clerk unreachable: false (the database still decides). */
+export async function isOnboarded(userId: string): Promise<boolean> {
+  if (!clerkConfigured) return false;
+  try { return (await clerkClient.users.getUser(userId)).publicMetadata?.onboarded === true; } catch { return false; }
+}
+
 export async function setStaffRole(userId: string, role: StaffRole | null): Promise<UserSummary> {
   return summarise(await clerkClient.users.updateUserMetadata(userId, { publicMetadata: { role } }));
 }

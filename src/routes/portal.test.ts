@@ -26,6 +26,8 @@ vi.mock('../middleware/auth.js', async () => {
 // The public inquiry route reads the optional signed-in user with Clerk's getAuth, which needs Clerk's middleware (mocked out here).
 vi.mock('@clerk/express', async (orig) => ({ ...(await orig<object>()), getAuth: (req: any) => ({ userId: req.header('x-test-user') ?? null }) }));
 vi.mock('../services/identity.js', () => ({
+  setOnboarded: async () => {},
+  isOnboarded: async (id: string) => id === 'user_onboarded_elsewhere',
   getUserEmail: async (id: string) => `${id}@example.com`,
   describeUsers: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, { id, name: id, email: `${id}@example.com` }])),
   searchUsers: async (q: string) => [{ id: 'user_found', name: q, email: 'found@example.com' }],
@@ -196,6 +198,10 @@ describe('onboarding', () => {
     const member = await request(app).get('/api/me').set({ 'x-test-user': 'user_dmember', 'x-test-owner': 'user_omar' });
     expect(member.body.data.onboarding).toBeUndefined();
     expect((await request(app).get('/api/me').set({ 'x-test-user': 'user_staffo', 'x-test-role': 'team' })).body.data.onboarding).toBeUndefined();
+  });
+
+  it("treats onboarding as done when the user's own record says so", async () => {
+    expect((await request(app).get('/api/me').set({ 'x-test-user': 'user_onboarded_elsewhere' })).body.data.onboarding).toBe('done');
   });
 
   it('reports a database failure on save as an error, not as "already submitted"', async () => {

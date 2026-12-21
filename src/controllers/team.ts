@@ -7,7 +7,7 @@ import { INVITE_DAYS, Invitation, MAX_SEATS, Membership, RESEND_GAP_MS, inviteEx
 import { Meeting, SupportRequest } from '../models/Desk.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 import { Invoice } from '../models/Invoice.js';
-import { describeUsers, getUserEmail, searchUsers } from '../services/identity.js';
+import { describeUsers, getUserEmail, isOnboarded, searchUsers } from '../services/identity.js';
 import { describeLocalClients, searchLocalClients } from '../services/clients.js';
 import { Onboarding } from '../models/Work.js';
 import { portalLink } from '../lib/links.js';
@@ -72,6 +72,8 @@ export const getMe: RequestHandler = async (req, res, next) => {
     if (p.role === 'client' && p.orgRole === 'owner') {
       const o = await Onboarding.findOne({ clerkUserId: ownerOf(req) }).select('completedAt').lean();
       onboarding = !o ? 'none' : o.completedAt ? 'done' : 'started';
+      // The user's own record can also say it's done (set on submit), e.g. if the database record was removed.
+      if (onboarding !== 'done' && await isOnboarded(ownerOf(req))) onboarding = 'done';
     }
     res.json({ data: {
       userId: p.clerkUserId, role: p.role, orgRole: p.role === 'client' ? p.orgRole : undefined, ownerId: ownerOf(req), onboarding,

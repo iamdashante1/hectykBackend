@@ -26,6 +26,8 @@ vi.mock('../middleware/auth.js', async () => {
   };
 });
 vi.mock('../services/identity.js', () => ({
+  setOnboarded: async () => {},
+  isOnboarded: async (id: string) => id === 'user_onboarded_elsewhere',
   getUserEmail: async (id: string) => `${id}@example.com`,
   describeUsers: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, { id, name: `Name ${id}`, email: `${id}@example.com` }])),
   searchUsers: async () => [],

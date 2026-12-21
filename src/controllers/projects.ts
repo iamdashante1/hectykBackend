@@ -7,7 +7,8 @@ import { notify } from '../services/notify.js';
 import { audit } from '../lib/audit.js';
 import { portalLink } from '../lib/links.js';
 import { notifyStaff, pushNotification } from '../services/push.js';
-import { describeUsers } from '../services/identity.js';
+import { describeUsers, setOnboarded } from '../services/identity.js';
+import { logger } from '../lib/logger.js';
 import { SERVICE_DEFAULT, detailsSaveSchema, onboardingSaveSchema, submitProblems } from '../schemas/onboarding.js';
 import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../services/clientUpdates.js';
 import { milestones, preferencesSchema } from '../schemas/projects.js';
@@ -146,6 +147,8 @@ export const postOnboardingComplete: RequestHandler = async (req, res, next) => 
     const org = (doc.answers as unknown as Map<string, string>).get('org') ?? 'A client';
     await notifyStaff({ title: `Onboarding submitted: ${org}`, body: 'Their answers are ready to review.', url: `/(app)/client/${owner}` });
     await audit(req, 'onboarding.complete', doc.id, `Onboarding submitted for ${org}`);
+    // Mirror it on the user's Clerk record. Not fatal: the database record above is what counts.
+    await setOnboarded(owner).catch((e) => logger.warn({ source: 'onboarding', err: String(e) }, 'could not mark the Clerk user onboarded'));
     res.json({ data: doc });
   } catch (e) { next(e); }
 };

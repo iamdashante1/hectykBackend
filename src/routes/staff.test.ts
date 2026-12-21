@@ -28,6 +28,8 @@ type U = { id: string; email: string; role: 'admin' | 'team' | null };
 const users: U[] = [];
 const invites: { id: string; email: string; role: 'admin' | 'team' }[] = [];
 vi.mock('../services/identity.js', () => ({
+  setOnboarded: async () => {},
+  isOnboarded: async (id: string) => id === 'user_onboarded_elsewhere',
   getUserEmail: async () => null, describeUsers: async () => ({}), searchUsers: async () => [], inviteUser: async () => 'sent',
   listStaff: async () => [
     ...users.filter((u) => u.role).map((u) => ({ id: u.id, name: '', email: u.email, role: u.role })),

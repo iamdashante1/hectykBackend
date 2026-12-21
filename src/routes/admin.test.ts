@@ -23,6 +23,8 @@ vi.mock('../middleware/auth.js', async () => {
 });
 vi.mock('@clerk/express', async (orig) => ({ ...(await orig<object>()), getAuth: (req: any) => ({ userId: req.header('x-test-user') ?? null }) }));
 vi.mock('../services/identity.js', () => ({
+  setOnboarded: async () => {},
+  isOnboarded: async (id: string) => id === 'user_onboarded_elsewhere',
   getUserEmail: async () => 'alice@example.com',
   describeUsers: async (ids: string[]) => Object.fromEntries(ids.filter((id) => id.startsWith('user_')).map((id) => [id, { id, name: id, email: `${id}@example.com` }])),
   searchUsers: async () => [],
