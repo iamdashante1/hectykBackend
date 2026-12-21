@@ -14,4 +14,4 @@ Scope: work only inside `Frontend/` and `Backend/`.
 8. Never fake provider results. Unconfigured provider → documented boundary and an honest error.
 9. Structure: `routes/ controllers/ services/ models/ schemas/` per feature; no giant route files.
 
-Commands: `npm run dev` · `npm run typecheck` · `npm run build`
+Commands: `npm run dev` · `npm run typecheck` · `npm run lint` (oxlint, `.oxlintrc.json`: no errors allowed) · `npm test` · `npm run build`
