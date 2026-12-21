@@ -5,6 +5,7 @@ import * as c from '../controllers/projects.js';
 export const projectsRouter = Router();
 projectsRouter.use(requireAuth);
 projectsRouter.get('/', c.getProjects);
+projectsRouter.post('/requests', c.postProjectRequest); // a client's own brief
 projectsRouter.get('/:id', c.getById);
 projectsRouter.post('/', requireRole('admin', 'team'), c.postProjects);
 projectsRouter.patch('/:id', requireRole('admin', 'team'), c.patchById);

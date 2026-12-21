@@ -2,7 +2,7 @@ import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { idParam, isStaff, ownerOf, scopeUserId } from '../lib/access.js';
-import { DELIVERY_STATUSES, DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
+import { DELIVERY_STATUSES, PROJECT_STATUSES, DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
 import { notify } from '../services/notify.js';
 import { audit } from '../lib/audit.js';
 import { portalLink } from '../lib/links.js';
@@ -11,7 +11,7 @@ import { describeUsers, setOnboarded } from '../services/identity.js';
 import { logger } from '../lib/logger.js';
 import { SERVICE_DEFAULT, detailsSaveSchema, onboardingSaveSchema, submitProblems } from '../schemas/onboarding.js';
 import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../services/clientUpdates.js';
-import { milestones, preferencesSchema } from '../schemas/projects.js';
+import { milestones, preferencesSchema, projectRequestSchema } from '../schemas/projects.js';
 
 /** Handlers for routes/projects.ts (wiring, paths and middleware live there). */
 /** A pitch or declined pitch isn't the client's project yet: no client messages. */
@@ -20,15 +20,33 @@ export const SILENT_STATUSES = new Set(['pitch', 'declined']);
 export const getProjects: RequestHandler = async (req, res, next) => {
   try {
     const all = isStaff(req) && typeof req.query.clientId !== 'string'; // staff see every client's projects
-    res.json({ data: await Project.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(200) });
+    // A pitch is the team's draft, not the client's project yet: clients never see one.
+    res.json({ data: await Project.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : { status: { $ne: 'pitch' } }) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(200) });
   } catch (e) { next(e); }
 };
 
 export const getById: RequestHandler = async (req, res, next) => {
   try {
     const p = await Project.findById(idParam(req));
-    if (!p || (!isStaff(req) && p.clerkUserId !== ownerOf(req))) throw notFound('Project');
+    if (!p || (!isStaff(req) && (p.clerkUserId !== ownerOf(req) || p.status === 'pitch'))) throw notFound('Project');
     res.json({ data: p });
+  } catch (e) { next(e); }
+};
+
+/**
+ * A client asks for a new project (New project in the portal). It's created as `requested` with their brief, so it shows in
+ * their projects straight away; the team is alerted and accepts it (→ onboarding) or declines it. Team members create it
+ * for their account owner, like everything else they do.
+ */
+export const postProjectRequest: RequestHandler = async (req, res, next) => {
+  try {
+    const b = projectRequestSchema.parse(req.body);
+    const owner = ownerOf(req);
+    const { name, ...brief } = b;
+    const p = await Project.create({ clerkUserId: owner, name, status: 'requested', brief: { ...brief, deadline: brief.deadline || undefined } });
+    await audit(req, 'project.request', p.id, `Client asked for "${p.name}" (${b.type})`);
+    await notifyStaff({ title: `New project request: ${p.name}`, body: `${b.type}. ${b.goal.slice(0, 140)}`, url: `/portal/staff/projects/${p.id}` });
+    res.status(201).json({ data: p });
   } catch (e) { next(e); }
 };
 
@@ -46,7 +64,7 @@ export const postProjects: RequestHandler = async (req, res, next) => {
 
 export const patchById: RequestHandler = async (req, res, next) => {
   try {
-    const b = z.object({ status: z.enum(['pitch', 'onboarding', 'design', 'build', 'review', 'launched', 'paused', 'declined']).optional(), milestones: milestones.optional() }).parse(req.body);
+    const b = z.object({ status: z.enum(PROJECT_STATUSES).optional(), milestones: milestones.optional() }).parse(req.body);
     const p = await Project.findById(idParam(req));
     if (!p) throw notFound('Project');
     const before = p.status;

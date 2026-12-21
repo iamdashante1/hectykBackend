@@ -270,6 +270,31 @@ describe('project details (after onboarding)', () => {
   });
 });
 
+describe('project requests', () => {
+  const brief = { name: 'Booking site', type: 'Website', goal: 'Let guests book villas online without calling us.', needs: ['Design', 'Development'], budget: '500k–1M', deadline: '2027-03-01' };
+  it('lets a client ask for a project, shows it to them as requested, and keeps pitches from them', async () => {
+    expect((await request(app).post('/api/projects/requests').send(brief)).status).toBe(401);
+    const made = await request(app).post('/api/projects/requests').set(alice).send(brief);
+    expect(made.status).toBe(201);
+    expect(made.body.data).toMatchObject({ name: 'Booking site', status: 'requested', clerkUserId: 'user_alice', brief: { type: 'Website', budget: '500k–1M', deadline: '2027-03-01' } });
+    const mine = (await request(app).get('/api/projects').set(alice)).body.data;
+    expect(mine.map((p: { name: string }) => p.name)).toContain('Booking site');
+    expect((await request(app).get(`/api/projects/${made.body.data._id}`).set(bob)).status).toBe(404);
+    // The team sees it and accepts it.
+    expect((await request(app).get('/api/projects?status=requested').set(staff)).body.data.some((p: { _id: string }) => p._id === made.body.data._id)).toBe(true);
+    expect((await request(app).patch(`/api/projects/${made.body.data._id}`).set(staff).send({ status: 'onboarding' })).body.data.status).toBe('onboarding');
+    // A pitch the team drafted for alice stays out of her list.
+    const pitch = await request(app).post('/api/projects').set(staff).send({ clerkUserId: 'user_alice', name: 'Pitch only', status: 'pitch' });
+    expect((await request(app).get('/api/projects').set(alice)).body.data.some((p: { name: string }) => p.name === 'Pitch only')).toBe(false);
+    expect((await request(app).get(`/api/projects/${pitch.body.data._id}`).set(alice)).status).toBe(404);
+  });
+  it('refuses a brief that is too short, too long or of an unknown type', async () => {
+    expect((await request(app).post('/api/projects/requests').set(alice).send({ ...brief, goal: 'short' })).status).toBe(422);
+    expect((await request(app).post('/api/projects/requests').set(alice).send({ ...brief, goal: 'x'.repeat(2001) })).status).toBe(422);
+    expect((await request(app).post('/api/projects/requests').set(alice).send({ ...brief, type: 'Spaceship' })).status).toBe(422);
+  });
+});
+
 describe('preferences', () => {
   it('is empty until saved, saves a mascot and choices per person, and refuses anything unknown', async () => {
     expect((await request(app).get('/api/preferences')).status).toBe(401);

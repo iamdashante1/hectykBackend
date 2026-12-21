@@ -2,6 +2,8 @@ import { Schema, model } from 'mongoose';
 
 export const DELIVERY_STATUSES = ['awaiting_info', 'scheduled', 'in_progress', 'awaiting_approval', 'delivered', 'blocked'] as const;
 
+export const PROJECT_STATUSES = ['requested', 'pitch', 'onboarding', 'design', 'build', 'review', 'launched', 'paused', 'declined'] as const;
+
 const milestoneSchema = new Schema({ title: { type: String, required: true, trim: true, maxlength: 200 }, done: { type: Boolean, default: false } }, { _id: false });
 
 const projectSchema = new Schema(
@@ -10,8 +12,16 @@ const projectSchema = new Schema(
     name: { type: String, required: true, trim: true, maxlength: 200 },
     tierId: { type: String },
     quoteId: { type: Schema.Types.ObjectId, ref: 'Quote' },
-    status: { type: String, enum: ['pitch', 'onboarding', 'design', 'build', 'review', 'launched', 'paused', 'declined'], default: 'onboarding' },
+    // requested: a client's own brief from New project, waiting for the team to accept (→ onboarding) or decline.
+    status: { type: String, enum: PROJECT_STATUSES, default: 'onboarding' },
     milestones: { type: [milestoneSchema], default: [] },
+    // The client's brief, when they asked for the project themselves (POST /api/projects/requests).
+    brief: {
+      type: new Schema({
+        type: String, goal: String, needs: [String], site: String, budget: String, timeline: String, deadline: String, refs: String, files: [String],
+      }, { _id: false }),
+      default: undefined,
+    },
   },
   { timestamps: true },
 );
