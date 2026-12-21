@@ -69,6 +69,12 @@ const preferenceSchema = new Schema(
       meetings: { type: Boolean, default: true },
       invoices: { type: Boolean, default: true },
     },
+    // The same choices for the portal's notification bell (services/push.ts). Money and account-access notices ignore them.
+    inbox: {
+      updates: { type: Boolean, default: true },
+      meetings: { type: Boolean, default: true },
+      invoices: { type: Boolean, default: true },
+    },
   },
   { timestamps: true },
 );

@@ -100,7 +100,7 @@ export const patchByIdStatus: RequestHandler = async (req, res, next) => {
     if (!(NEXT[q.status] ?? []).includes(status)) throw new HttpError(409, 'invalid_state', `A ${q.status} quote cannot become ${status}`);
     q.status = status;
     await q.save();
-    await pushNotification(q.clerkUserId ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal' });
+    await pushNotification(q.clerkUserId ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal' }, 'updates');
     await audit(req, 'quote.status', q.id, `${q.number} marked ${status}`);
     res.json({ data: q });
   } catch (e) { next(e); }

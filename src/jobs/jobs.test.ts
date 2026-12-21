@@ -17,24 +17,19 @@ vi.mock('../services/email.js', async () => {
   };
 });
 
-// WiPay lookups are stubbed per test; everything else in the module is real.
-const retrieve = vi.fn();
-vi.mock('../services/wipay.js', async (orig) => ({ ...(await orig<object>()), wapiConfigured: true, retrieveTransaction: (id: string) => retrieve(id) }));
-
 const { acquire, release, runOnce } = await import('./runner.js');
 const { invoiceReminders } = await import('./invoiceReminders.js');
 const { meetingReminders } = await import('./meetingReminders.js');
 const { noteReminders } = await import('./noteReminders.js');
-const { wipayReconcile } = await import('./wipayReconcile.js');
 const { EmailLog } = await import('../models/EmailLog.js');
-const { Invoice, Payment } = await import('../models/Invoice.js');
+const { Invoice } = await import('../models/Invoice.js');
 const { Meeting, Notification } = await import('../models/Desk.js');
 const { ClientNote } = await import('../models/Admin.js');
 
 let mongod: MongoMemoryServer;
 beforeAll(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); }, 120_000);
 afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
-beforeEach(async () => { await mongoose.connection.db!.dropDatabase(); retrieve.mockReset(); });
+beforeEach(async () => { await mongoose.connection.db!.dropDatabase(); });
 
 const DAY = 864e5, MIN = 60_000;
 let seq = 0;
@@ -112,64 +107,3 @@ describe('note reminders', () => {
   });
 });
 
-describe('WiPay reconciliation', () => {
-  const order = (n: number, ageMin = 30) => ({ orderId: `HX-${n}-1`, transactionId: `tx-${n}`, total: 50000, createdAt: new Date(Date.now() - ageMin * MIN) });
-  const ok = (o: ReturnType<typeof order>) => ({ status: 'success', transactionId: o.transactionId, orderId: o.orderId, total: '500.00', currency: 'JMD' });
-
-  it('marks an invoice paid only when WiPay confirms the exact transaction', async () => {
-    const o = order(1);
-    const inv = await invoice({ wipayOrders: [o] });
-    retrieve.mockResolvedValue(ok(o));
-    await wipayReconcile.run(new Date());
-    expect((await Invoice.findById(inv.id))!.status).toBe('paid');
-    expect(await Payment.countDocuments({ providerOrderId: 'tx-1', status: 'paid' })).toBe(1);
-    expect(await sent('paid')).toHaveLength(1);
-    // Next run: already recorded, no second lookup.
-    await wipayReconcile.run(new Date(Date.now() + 3 * 36e5));
-    expect(retrieve).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    ['a failed transaction', { status: 'failed' }],
-    ['a different amount', { total: '5.00' }],
-    ['a different order', { orderId: 'HX-other-1' }],
-    ['a different currency', { currency: 'USD' }],
-  ])('changes nothing for %s', async (_n, diff) => {
-    const o = order(2);
-    const inv = await invoice({ wipayOrders: [o] });
-    retrieve.mockResolvedValue({ ...ok(o), ...diff });
-    await wipayReconcile.run(new Date());
-    expect((await Invoice.findById(inv.id))!.status).toBe('issued');
-    expect(await Payment.countDocuments({})).toBe(0);
-  });
-
-  it('changes nothing when WiPay has no such transaction or is unreachable', async () => {
-    const inv = await invoice({ wipayOrders: [order(3)] });
-    retrieve.mockResolvedValueOnce(null);
-    await wipayReconcile.run(new Date());
-    retrieve.mockRejectedValueOnce(new Error('timeout'));
-    await expect(wipayReconcile.run(new Date(Date.now() + 20 * MIN))).rejects.toThrow('timeout'); // runner logs it; next run retries
-    expect((await Invoice.findById(inv.id))!.status).toBe('issued');
-  });
-
-  it('leaves very new checkouts alone (the customer may still be paying) and backs off repeat lookups', async () => {
-    await invoice({ wipayOrders: [order(4, 5)] });
-    await wipayReconcile.run(new Date());
-    expect(retrieve).not.toHaveBeenCalled();
-    const o = order(5);
-    await invoice({ wipayOrders: [o] });
-    retrieve.mockResolvedValue({ ...ok(o), status: 'failed' });
-    await wipayReconcile.run(new Date());
-    await wipayReconcile.run(new Date(Date.now() + 5 * MIN)); // too soon to ask again
-    expect(retrieve).toHaveBeenCalledTimes(1);
-  });
-
-  it('flags a second successful checkout on an already-paid invoice for review', async () => {
-    const o = order(6);
-    const inv = await invoice({ status: 'paid', paidAt: new Date(), wipayOrders: [o] });
-    retrieve.mockResolvedValue(ok(o));
-    await wipayReconcile.run(new Date());
-    expect((await Invoice.findById(inv.id))!.status).toBe('paid');
-    expect(await Payment.countDocuments({ providerOrderId: 'tx-6', status: 'needs_review' })).toBe(1);
-  });
-});

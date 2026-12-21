@@ -17,10 +17,8 @@ import { handoverRouter } from './routes/handover.js';
 import { deliveryRouter, onboardingRouter, preferencesRouter, projectsRouter } from './routes/projects.js';
 import { catalogRouter, quotesRouter } from './routes/quotes.js';
 import { publicRouter } from './routes/public.js';
-import { payRouter } from './routes/pay.js';
 import { webhooksRouter } from './routes/webhooks.js';
 import { cloudinaryConfigured } from './services/cloudinary.js';
-import { wapiConfigured, wipayConfigured } from './services/wipay.js';
 
 export function createApp() {
   const app = express();
@@ -37,13 +35,12 @@ export function createApp() {
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
   app.get('/ready', (_req, res) => {
     const db = mongoose.connection.readyState === 1;
-    res.status(db ? 200 : 503).json({ status: db ? 'ready' : 'degraded', db, clerk: clerkConfigured, wipay: wipayConfigured, wipayLookups: wapiConfigured, cloudinary: cloudinaryConfigured, email: Boolean(env.RESEND_API_KEY && env.EMAIL_FROM), jobs: env.JOBS_ENABLED });
+    res.status(db ? 200 : 503).json({ status: db ? 'ready' : 'degraded', db, clerk: clerkConfigured, cloudinary: cloudinaryConfigured, email: Boolean(env.RESEND_API_KEY && env.EMAIL_FROM), jobs: env.JOBS_ENABLED });
   });
 
   app.use('/api', authenticate);
 
   app.use('/api', publicRouter);
-  app.use('/api/pay', payRouter);
   app.use('/api/catalog', catalogRouter);
   app.use('/api/quotes', quotesRouter);
   app.use('/api/configurator', configuratorRouter);

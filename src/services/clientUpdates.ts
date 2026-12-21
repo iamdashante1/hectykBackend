@@ -21,7 +21,7 @@ const SILENT = new Set(['pitch', 'declined']);
 
 export async function projectStatusChanged(p: ProjectLike, before: string, after: string) {
   if (before === after || SILENT.has(after)) return;
-  await pushNotification(p.clerkUserId, { title: `${p.name}: now ${phaseLabel(after).toLowerCase()}`, url: `/portal/projects/${p.id}` });
+  await pushNotification(p.clerkUserId, { title: `${p.name}: now ${phaseLabel(after).toLowerCase()}`, url: `/portal/projects/${p.id}` }, 'updates');
   const to = await contactEmail(p.clerkUserId);
   if (!to) return;
   const projectUrl = portalLink(`/projects/${p.id}`);
@@ -53,7 +53,7 @@ export async function milestonesCompleted(p: ProjectLike, before: { title: strin
   const to = await contactEmail(p.clerkUserId);
   const next = p.milestones.find((m) => !m.done)?.title ?? '';
   for (const m of newlyDone) {
-    await pushNotification(p.clerkUserId, { title: `Milestone complete: ${m.title}`, url: `/portal/projects/${p.id}` });
+    await pushNotification(p.clerkUserId, { title: `Milestone complete: ${m.title}`, url: `/portal/projects/${p.id}` }, 'updates');
     if (to) await notify({
       to, recipientId: p.clerkUserId, template: 'milestone', dedupeKey: `milestone-${p.id}-${m.title.toLowerCase()}`,
       data: { project_name: p.name, milestone_name: m.title, event_date: day(new Date()), next_milestone: next, project_url: portalLink(`/projects/${p.id}`) },
@@ -76,7 +76,7 @@ export async function deliveryChanged(d: { id: string; name: string; clerkUserId
 
 /** First time a handover gets a live address, tell the client it's ready. Later edits are silent. */
 export async function handoverPublished(project: { id: string; name: string; clerkUserId: string }, liveUrl: string) {
-  await pushNotification(project.clerkUserId, { title: `Your handover for ${project.name} is ready`, url: '/portal/handover' });
+  await pushNotification(project.clerkUserId, { title: `Your handover for ${project.name} is ready`, url: '/portal/handover' }, 'updates');
   const to = await contactEmail(project.clerkUserId);
   if (!to) return;
   await notify({

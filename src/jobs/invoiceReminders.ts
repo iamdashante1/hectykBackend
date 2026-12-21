@@ -1,4 +1,4 @@
-import { payLink, portalLink } from '../lib/links.js';
+import { portalLink } from '../lib/links.js';
 import { Invoice } from '../models/Invoice.js';
 import { day, money, notify } from '../services/notify.js';
 import { pushNotification } from '../services/push.js';
@@ -23,16 +23,16 @@ export const invoiceReminders: Job = {
     for (const inv of soon) {
       const r = await notify({
         to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'due-soon', dedupeKey: `due-soon-${inv.id}`,
-        data: { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: payLink(inv.id) ?? portalLink(`/invoices/${inv.id}`) },
+        data: { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`) },
       });
       if (r.status === 'accepted') sent++;
     }
     for (const inv of late) {
       const r = await notify({
         to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'overdue', dedupeKey: `overdue-${inv.id}`,
-        data: { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: payLink(inv.id) ?? portalLink(`/invoices/${inv.id}`) },
+        data: { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`) },
       });
-      if (r.status === 'accepted') { sent++; await pushNotification(inv.clerkUserId, { title: `Invoice ${inv.number} is past due`, url: `/portal/invoices/${inv.id}` }); }
+      if (r.status === 'accepted') { sent++; await pushNotification(inv.clerkUserId, { title: `Invoice ${inv.number} is past due`, url: `/portal/invoices/${inv.id}` }, 'invoices'); }
     }
     return soon.length + late.length ? `checked ${soon.length} due soon, ${late.length} overdue; sent ${sent}` : '';
   },

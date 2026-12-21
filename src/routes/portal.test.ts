@@ -253,6 +253,25 @@ describe('preferences', () => {
     expect((await request(app).put('/api/preferences').set(alice).send({ text: 200 })).status).toBe(422);
     expect((await request(app).get('/api/preferences').set(bob)).body.data).toBeNull();
   });
+
+  it('saves notification-bell choices on their own, and the bell honours them', async () => {
+    const { pushNotification } = await import('../services/push.js');
+    const { Notification } = await import('../models/Desk.js');
+    const id = 'user_inbox';
+    const who = { 'x-test-user': id };
+    const saved = await request(app).put('/api/preferences').set(who).send({ inbox: { updates: false } });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.inbox).toMatchObject({ updates: false, meetings: true, invoices: true });
+    expect(saved.body.data.emails).toMatchObject({ updates: true, meetings: true, invoices: true }); // email choices untouched
+    expect((await request(app).put('/api/preferences').set(who).send({ inbox: { updates: 'no' } })).status).toBe(422);
+    expect((await request(app).put('/api/preferences').set(who).send({ inbox: { chat: false } })).body.data.inbox).not.toHaveProperty('chat');
+
+    await pushNotification(id, { title: 'Milestone complete' }, 'updates'); // switched off: not created
+    await pushNotification(id, { title: 'Meeting confirmed' }, 'meetings'); // still on
+    await pushNotification(id, { title: 'Invoice issued' }); // no category: always shown
+    const titles = (await Notification.find({ clerkUserId: id }).lean()).map((n) => n.title).sort();
+    expect(titles).toEqual(['Invoice issued', 'Meeting confirmed']);
+  });
 });
 
 describe('support', () => {

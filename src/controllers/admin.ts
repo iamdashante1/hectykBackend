@@ -5,7 +5,7 @@ import { audit } from '../lib/audit.js';
 import { idParam, isStaff } from '../lib/access.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { env } from '../config/env.js';
-import { isLocalClient, LOCAL_PREFIX, payLinksAvailable } from '../lib/links.js';
+import { isLocalClient, LOCAL_PREFIX } from '../lib/links.js';
 import { clerkConfigured } from '../middleware/auth.js';
 import { AuditEvent, Client, ClientNote, Contract, CONTRACT_STATUSES, DeviceToken, Expense, Task } from '../models/Admin.js';
 import { Meeting, Notification, SupportRequest } from '../models/Desk.js';
@@ -119,7 +119,7 @@ export const postInquiriesByIdConvert: RequestHandler = async (req, res, next) =
 // ---------- what is set up (the app adapts its wording and offers) ----------
 export const getConfig: RequestHandler = (_req, res) => {
   res.json({ data: {
-    portal: env.PORTAL_ENABLED, payLinks: payLinksAvailable(), storage: cloudinaryConfigured,
+    portal: env.PORTAL_ENABLED, storage: cloudinaryConfigured,
     email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), accounts: clerkConfigured,
   } });
 };

@@ -22,10 +22,6 @@ vi.mock('../middleware/auth.js', async () => {
   };
 });
 vi.mock('@clerk/express', async (orig) => ({ ...(await orig<object>()), getAuth: (req: any) => ({ userId: req.header('x-test-user') ?? null }) }));
-vi.mock('../services/wipay.js', async (orig) => ({
-  ...(await orig<object>()),
-  createWipayCheckout: async (r: { orderId: string }) => ({ url: `https://wipay.example/checkout/${r.orderId}`, transactionId: `tx-${r.orderId}` }),
-}));
 vi.mock('../services/identity.js', () => ({
   getUserEmail: async () => 'alice@example.com',
   describeUsers: async (ids: string[]) => Object.fromEntries(ids.filter((id) => id.startsWith('user_')).map((id) => [id, { id, name: id, email: `${id}@example.com` }])),
@@ -39,7 +35,7 @@ let app: import('express').Express;
 beforeAll(async () => {
   mongod = await MongoMemoryServer.create();
   process.env.MONGODB_URI = mongod.getUri();
-  Object.assign(process.env, { PORTAL_ENABLED: 'false', WIPAY_ACCOUNT_NUMBER: '1234567890', WIPAY_API_KEY: '123', API_PUBLIC_URL: 'https://api.example.com', PAY_LINK_SECRET: 'test-pay-link-secret-0123456789' });
+  Object.assign(process.env, { PORTAL_ENABLED: 'false', API_PUBLIC_URL: 'https://api.example.com', PAY_LINK_SECRET: 'test-pay-link-secret-0123456789' });
   await mongoose.connect(mongod.getUri());
   app = (await import('../app.js')).createApp();
 }, 120_000);
@@ -196,7 +192,8 @@ describe('draft invoices', () => {
 describe('portal offline: clients without accounts', () => {
   it('reports what is set up', async () => {
     const c = (await request(app).get('/api/staff/config').set(team)).body.data;
-    expect(c).toMatchObject({ portal: false, payLinks: true });
+    expect(c).toMatchObject({ portal: false });
+    expect(c).not.toHaveProperty('payLinks');
     expect((await request(app).get('/api/staff/config').set(alice)).status).toBe(403);
   });
 
@@ -230,36 +227,6 @@ describe('portal offline: clients without accounts', () => {
     expect((await request(app).get('/api/tasks?clientId=user_villas').set(team)).body.data).toHaveLength(1);
     expect((await request(app).post(`/api/staff/clients/${c.id}/link`).set(team).send({ clerkUserId: 'user_villas' })).status).toBe(409);
     expect((await request(app).get('/api/staff/clients').set(team)).body.data.map((x: { id: string }) => x.id)).not.toContain(c.id); // linked ones leave the list
-  });
-});
-
-describe('pay links', () => {
-  const draft = { clerkUserId: 'local_0123456789abcdef01234567', clientName: 'Spa', clientEmail: 'spa@example.com', currency: 'JMD', lineItems: [{ description: 'Deposit', quantity: 1, unitAmount: 275000 }] };
-
-  it('gives staff a signed link that starts a card checkout, and refuses tampered ones', async () => {
-    const id = (await request(app).post('/api/invoices').set(staff).send(draft)).body.data._id;
-    expect((await request(app).get(`/api/invoices/${id}/pay-link`).set(staff)).status).toBe(409); // still a draft
-    await request(app).post(`/api/invoices/${id}/issue`).set(staff);
-    expect((await request(app).get(`/api/invoices/${id}/pay-link`).set(alice)).status).toBe(403);
-    const url = new URL((await request(app).get(`/api/invoices/${id}/pay-link`).set(staff)).body.data.url);
-    expect(url.origin).toBe('https://api.example.com');
-
-    const bad = await request(app).get(`/api/pay/${id}?t=forged`);
-    expect(bad.status).toBe(404);
-    expect(bad.headers['content-type']).toMatch(/text\/html/);
-    const other = (await request(app).post('/api/invoices').set(staff).send(draft)).body.data._id;
-    expect((await request(app).get(`/api/pay/${other}?t=${url.searchParams.get('t')}`)).status).toBe(404); // a token only opens its own invoice
-
-    const go = await request(app).get(`${url.pathname}${url.search}`);
-    expect(go.status).toBe(303);
-    expect(go.headers.location).toMatch(/^https:\/\/wipay\.example\/checkout\//);
-    expect((await request(app).get(`/api/invoices/${id}`).set(staff)).body.data.wipayOrders).toHaveLength(1);
-  });
-
-  it('shows a page, not a dead portal redirect, when a checkout returns', async () => {
-    const r = await request(app).get('/api/webhooks/wipay/return?order_id=nope&transaction_id=x&status=success');
-    expect(r.status).toBe(400);
-    expect(r.text).toContain('Something went wrong');
   });
 });
 

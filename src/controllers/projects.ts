@@ -36,7 +36,7 @@ export const postProjects: RequestHandler = async (req, res, next) => {
     const b = z.object({ clerkUserId: z.string().min(1), name: z.string().trim().min(1).max(200), tierId: z.string().max(40).optional(), clientEmail: z.string().email().optional(), milestones: milestones.default([]), status: z.enum(['pitch', 'onboarding']).default('onboarding') }).parse(req.body);
     const p = await Project.create({ clerkUserId: b.clerkUserId, name: b.name, tierId: b.tierId, milestones: b.milestones, status: b.status });
     const pitch = b.status === 'pitch';
-    if (!pitch) await pushNotification(b.clerkUserId, { title: `Project created: ${p.name}`, url: `/portal/projects/${p.id}` });
+    if (!pitch) await pushNotification(b.clerkUserId, { title: `Project created: ${p.name}`, url: `/portal/projects/${p.id}` }, 'updates');
     await audit(req, 'project.create', p.id, pitch ? `Pitch "${p.name}" created` : `Project "${p.name}" created`);
     if (b.clientEmail && !pitch) await notify({ to: b.clientEmail, recipientId: b.clerkUserId, template: 'project-created', data: { project_name: p.name, project_url: portalLink(`/projects/${p.id}`) }, dedupeKey: `project-created-${p.id}` });
     res.status(201).json({ data: p });
@@ -76,7 +76,7 @@ export const patchDeliveryById: RequestHandler = async (req, res, next) => {
     d.status = b.status;
     if (b.note !== undefined) d.note = b.note;
     await d.save();
-    await pushNotification(d.clerkUserId, { title: `${d.name}: ${b.status.replace(/_/g, ' ')}`, body: d.note ?? undefined, url: '/portal/projects' });
+    await pushNotification(d.clerkUserId, { title: `${d.name}: ${b.status.replace(/_/g, ' ')}`, body: d.note ?? undefined, url: '/portal/projects' }, 'updates');
     await deliveryChanged(d, beforeStatus, b.status);
     await audit(req, 'delivery.update', d.id, `${d.name} → ${b.status.replace(/_/g, ' ')}`);
     res.json({ data: d });
@@ -162,10 +162,10 @@ export const getPreferences: RequestHandler = async (req, res, next) => {
 export const putPreferences: RequestHandler = async (req, res, next) => {
   try {
     const b = preferencesSchema.parse(req.body);
-    // Dotted keys so a partial save of `emails` changes only the flags that were sent.
+    // Dotted keys so a partial save of `emails` or `inbox` changes only the flags that were sent.
     const set: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(b)) {
-      if (k === 'emails') for (const [ek, ev] of Object.entries(v as Record<string, boolean>)) set[`emails.${ek}`] = ev;
+      if (k === 'emails' || k === 'inbox') for (const [ek, ev] of Object.entries(v as Record<string, boolean>)) set[`${k}.${ek}`] = ev;
       else set[k] = v;
     }
     const doc = await Preference.findOneAndUpdate({ clerkUserId: req.principal!.clerkUserId }, { $set: set }, { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true });

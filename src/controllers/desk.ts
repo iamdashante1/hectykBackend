@@ -115,7 +115,7 @@ export const postMeetingsByIdConfirm: RequestHandler = async (req, res, next) =>
     const b = z.object({ startsAt: z.coerce.date().refine((d) => d.getTime() > Date.now(), 'Must be in the future'), durationMinutes: z.number().int().min(15).max(480), timezone: z.string().min(2).max(60) }).parse(req.body);
     const m = await Meeting.findOneAndUpdate({ _id: idParam(req), status: { $ne: 'cancelled' } }, { status: 'confirmed', ...b }, { returnDocument: 'after' });
     if (!m) throw notFound('Meeting');
-    await pushNotification(m.clerkUserId, { title: `Meeting confirmed: ${m.title}`, url: '/portal/meetings' });
+    await pushNotification(m.clerkUserId, { title: `Meeting confirmed: ${m.title}`, url: '/portal/meetings' }, 'meetings');
     await audit(req, 'meeting.confirm', m.id, `Meeting "${m.title}" confirmed`);
     const time = new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: b.timezone }).format(b.startsAt);
     await notify({

@@ -3,8 +3,7 @@ import type { Response } from 'express';
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /**
- * A small branded page for customers who land on the API itself: the pay link and the card-checkout return, while the
- * client portal is offline. No scripts; inline styles only (allowed by helmet's default CSP).
+ * A small branded page for people who land on the API itself, such as the newsletter unsubscribe link. No scripts; inline styles only (allowed by helmet's default CSP).
  */
 export function sendPage(res: Response, status: number, p: { title: string; body: string; tone?: 'ok' | 'warn'; link?: { href: string; label: string }; form?: { action: string; label: string } }) {
   const accent = p.tone === 'warn' ? '#FBBF24' : '#C8F542';

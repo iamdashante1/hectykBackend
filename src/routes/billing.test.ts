@@ -28,10 +28,7 @@ let app: import('express').Express;
 beforeAll(async () => {
   mongod = await MongoMemoryServer.create();
   process.env.MONGODB_URI = mongod.getUri();
-  process.env.PORTAL_ENABLED = 'true'; // these tests cover the portal flow (redirects back into /portal)
-  // This file tests the NOT-configured path, whatever the developer's .env says.
-  process.env.WIPAY_ACCOUNT_NUMBER = '';
-  process.env.WIPAY_API_KEY = '';
+  process.env.PORTAL_ENABLED = 'true';
   await mongoose.connect(mongod.getUri());
   app = (await import('../app.js')).createApp();
 }, 120_000);
@@ -69,20 +66,6 @@ describe('invoices', () => {
     const id = (await request(app).post('/api/invoices').set(staff).send(draft)).body.data._id;
     expect((await request(app).post(`/api/invoices/${id}/issue`).set(staff)).status).toBe(200);
     expect((await request(app).post(`/api/invoices/${id}/issue`).set(staff)).status).toBe(409);
-  });
-
-  it('reports payment as unavailable rather than faking a checkout when WiPay is not configured', async () => {
-    const id = (await request(app).post('/api/invoices').set(staff).send(draft)).body.data._id;
-    await request(app).post(`/api/invoices/${id}/issue`).set(staff);
-    expect((await request(app).post(`/api/invoices/${id}/checkout`).set(alice)).status).toBe(503);
-  });
-});
-
-describe('payment return', () => {
-  it('sends a return with no known order to the portal as an error, and marks nothing paid', async () => {
-    const r = await request(app).get('/api/webhooks/wipay/return').query({ order_id: 'INV-0-1', transaction_id: 'x', status: 'success', hash: 'bad' });
-    expect(r.status).toBe(303);
-    expect(r.headers.location).toContain('checkout=error');
   });
 });
 

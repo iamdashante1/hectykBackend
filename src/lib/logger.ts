@@ -18,7 +18,7 @@ const ID = /^[a-zA-Z0-9_-]{8,64}$/;
 
 /**
  * Gives every request an id (a caller's X-Request-Id if it looks sane, else a new one), echoes it in the response and
- * logs one line per request. Logs the path WITHOUT the query string: pay links and WiPay returns carry tokens there.
+ * logs one line per request. Logs the path WITHOUT the query string: signed links (such as newsletter unsubscribe) carry tokens there.
  */
 export const requestLog: RequestHandler = (req, res, next) => {
   const given = req.header('x-request-id');

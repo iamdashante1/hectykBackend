@@ -1,6 +1,8 @@
 import { DeviceToken } from '../models/Admin.js';
 import { Notification } from '../models/Desk.js';
+import { Preference } from '../models/Work.js';
 import { logger } from '../lib/logger.js';
+import type { EmailCategory } from './notify.js';
 
 /** Notifications addressed to the whole studio team live under this id; every staff member's inbox includes them. */
 export const STAFF_INBOX = 'staff';
@@ -9,11 +11,17 @@ const log = (source: string, e: unknown) => logger.error({ source, message: e in
 
 type Note = { title: string; body?: string; url?: string };
 
-/** Creates an in-app notification for a client. Never throws: a failed notification must not undo the action behind it. */
-export async function pushNotification(clerkUserId: string | undefined, n: Note) {
+/**
+ * Creates an in-app notification for a client. Never throws: a failed notification must not undo the action behind it.
+ * `category` makes it one the person can switch off in Settings (Notifications, "In the portal"); leave it out for notices
+ * that always appear: invoices issued or cancelled, payments, replies to their own request, changes to who is on their team.
+ */
+export async function pushNotification(clerkUserId: string | undefined, n: Note, category?: EmailCategory) {
   if (!clerkUserId) return;
-  try { await Notification.create({ clerkUserId, ...n }); }
-  catch (e) { log('notification', e); }
+  try {
+    if (category && (await Preference.exists({ clerkUserId, [`inbox.${category}`]: false }))) return;
+    await Notification.create({ clerkUserId, ...n });
+  } catch (e) { log('notification', e); }
 }
 
 /**
