@@ -1,4 +1,4 @@
-import { clerkMiddleware, getAuth } from '@clerk/express';
+import { clerkClient, clerkMiddleware, getAuth } from '@clerk/express';
 import type { RequestHandler } from 'express';
 import { env } from '../config/env.js';
 import { forbidden, unauthorized } from '../lib/errors.js';
@@ -26,23 +26,54 @@ export const authenticate: RequestHandler = clerkConfigured
   ? clerkMiddleware({ publishableKey: env.CLERK_PUBLISHABLE_KEY, secretKey: env.CLERK_SECRET_KEY })
   : (_req, _res, next) => next();
 
-function principalFrom(req: Parameters<RequestHandler>[0]): Principal | null {
+const asRole = (v: unknown): Role => (v === 'admin' || v === 'team' ? v : 'client');
+
+/**
+ * Roles read from Clerk when the session token doesn't carry them (the token only includes `metadata` if the Clerk
+ * session token is customised to). Kept for a minute so a signed-in person costs at most one Clerk call a minute;
+ * the staff routes that change a role clear it at once (forgetRole). Failures aren't cached: the next request retries.
+ */
+const ROLE_TTL_MS = 60_000;
+const roleCache = new Map<string, { role: Role; at: number }>();
+export const forgetRole = (clerkUserId: string) => roleCache.delete(clerkUserId);
+
+async function roleFromClerk(clerkUserId: string): Promise<Role> {
+  const hit = roleCache.get(clerkUserId);
+  if (hit && Date.now() - hit.at < ROLE_TTL_MS) return hit.role;
+  const u = await clerkClient.users.getUser(clerkUserId);
+  const role = asRole((u.publicMetadata as { role?: unknown } | null)?.role);
+  if (roleCache.size > 5000) roleCache.clear();
+  roleCache.set(clerkUserId, { role, at: Date.now() });
+  return role;
+}
+
+function principalFrom(req: Parameters<RequestHandler>[0]): (Principal & { fromClaim: boolean }) | null {
   const auth = getAuth(req);
   if (!auth.userId) return null;
-  const claimed = (auth.sessionClaims as { metadata?: { role?: string } } | null)?.metadata?.role;
-  const role: Role = claimed === 'admin' || claimed === 'team' ? claimed : 'client';
-  return { clerkUserId: auth.userId, role };
+  const metadata = (auth.sessionClaims as { metadata?: { role?: string } } | null)?.metadata;
+  return { clerkUserId: auth.userId, role: asRole(metadata?.role), fromClaim: metadata !== undefined };
+}
+
+/** The principal with its role: from the signed session claim when present, otherwise from the user's Clerk profile. */
+async function resolvePrincipal(req: Parameters<RequestHandler>[0]): Promise<Principal | null> {
+  const p = principalFrom(req);
+  if (!p) return null;
+  const { fromClaim, ...principal } = p;
+  if (!fromClaim) {
+    try { principal.role = await roleFromClerk(principal.clerkUserId); } catch { /* Clerk unreachable: least privilege */ }
+  }
+  return principal;
 }
 
 /**
- * Resolves the principal from the verified session. Role comes ONLY from Clerk-signed session claims
- * (publicMetadata.role set server-side), never from client input. Default is least-privilege 'client'.
+ * Resolves the principal from the verified session. Role comes ONLY from Clerk (publicMetadata.role, set server-side),
+ * via the signed session claim or a server-side lookup, never from client input. Default is least-privilege 'client'.
  */
 export const requireAuth: RequestHandler = async (req, _res, next) => {
   if (!clerkConfigured) return next(unauthorized());
-  const p = principalFrom(req);
-  if (!p) return next(unauthorized());
   try {
+    const p = await resolvePrincipal(req);
+    if (!p) return next(unauthorized());
     if (p.role === 'client') {
       const m = await Membership.findOne({ memberId: p.clerkUserId }).lean();
       if (m) { p.ownerId = m.ownerId; p.orgRole = 'member'; p.canBill = !!m.canBill; } else p.orgRole = 'owner';
@@ -57,8 +88,8 @@ export const canSeeInvoices = (p: Principal | undefined) => p?.orgRole !== 'memb
 export const ownerOrStaff: RequestHandler = (req, _res, next) => (canSeeInvoices(req.principal) ? next() : next(forbidden('Invoices are visible to the account owner only')));
 
 /** For public endpoints that behave a little differently for signed-in people (e.g. a quote is linked to the account). */
-export const optionalAuth: RequestHandler = (req, _res, next) => {
-  if (clerkConfigured) { try { req.principal = principalFrom(req) ?? undefined; } catch { /* unauthenticated */ } }
+export const optionalAuth: RequestHandler = async (req, _res, next) => {
+  if (clerkConfigured) { try { req.principal = (await resolvePrincipal(req)) ?? undefined; } catch { /* unauthenticated */ } }
   next();
 };
 

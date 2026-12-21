@@ -58,3 +58,47 @@ export async function inviteUser(email: string, name?: string): Promise<'sent' |
     return status === 422 || status === 409 ? 'exists' : 'unavailable';
   }
 }
+
+// ---------- studio staff (admin / team) ----------
+export type StaffRole = 'admin' | 'team';
+export interface StaffMember { id: string; name: string; email: string; role: StaffRole; pending?: boolean }
+const staffRoleOf = (meta: unknown): StaffRole | null => {
+  const r = (meta as { role?: unknown } | null)?.role;
+  return r === 'admin' || r === 'team' ? r : null;
+};
+
+/** Everyone with studio access, plus pending invitations that will grant it. Clerk has no metadata filter, so this
+ * pages through the users (fine at studio scale: a few hundred accounts). */
+export async function listStaff(): Promise<StaffMember[]> {
+  const out: StaffMember[] = [];
+  for (let offset = 0; offset < 2000; offset += 500) {
+    const { data } = await clerkClient.users.getUserList({ limit: 500, offset });
+    for (const u of data) { const role = staffRoleOf(u.publicMetadata); if (role) out.push({ ...summarise(u), role }); }
+    if (data.length < 500) break;
+  }
+  const { data: invites } = await clerkClient.invitations.getInvitationList({ status: 'pending', limit: 100 });
+  for (const i of invites) { const role = staffRoleOf(i.publicMetadata); if (role) out.push({ id: i.id, name: '', email: i.emailAddress, role, pending: true }); }
+  return out;
+}
+
+/** The account with this email, if there is one. */
+export async function findUserByEmail(email: string): Promise<{ id: string; role: StaffRole | null; summary: UserSummary } | null> {
+  const { data } = await clerkClient.users.getUserList({ emailAddress: [email], limit: 1 });
+  const u = data[0];
+  return u ? { id: u.id, role: staffRoleOf(u.publicMetadata), summary: summarise(u) } : null;
+}
+
+/** Sets (or with null, removes) a user's studio role. Other public metadata is kept. */
+export async function setStaffRole(userId: string, role: StaffRole | null): Promise<UserSummary> {
+  return summarise(await clerkClient.users.updateUserMetadata(userId, { publicMetadata: { role } }));
+}
+
+/** Invites someone who has no account yet; the role is applied to the account Clerk creates when they accept. */
+export async function inviteStaff(email: string, role: StaffRole): Promise<string> {
+  const i = await clerkClient.invitations.createInvitation({ emailAddress: email, redirectUrl: `${env.APP_URL}/sign-up`, publicMetadata: { role }, ignoreExisting: true });
+  return i.id;
+}
+
+export async function revokeStaffInvitation(invitationId: string): Promise<void> {
+  await clerkClient.invitations.revokeInvitation(invitationId);
+}

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/admin.js';
+import * as staff from '../controllers/staff.js';
 
 const staffOnly = [requireAuth, requireRole('admin', 'team')];
 
@@ -35,6 +36,11 @@ adminRouter.patch('/contracts/:id', c.patchContractsById);
 adminRouter.get('/newsletter', c.getNewsletter);
 adminRouter.post('/newsletter/test', c.postNewsletterTest);
 adminRouter.post('/newsletter/send', c.postNewsletterSend);
+// Who has studio access (admin or team). Admins only: team members can't grant themselves more.
+adminRouter.get('/admins', requireRole('admin'), staff.getStaff);
+adminRouter.post('/admins', requireRole('admin'), staff.postStaff);
+adminRouter.patch('/admins/:id', requireRole('admin'), staff.patchStaffById);
+adminRouter.delete('/admins/:id', requireRole('admin'), staff.deleteStaffById);
 
 // ---------- tasks ----------
 export const tasksRouter = Router();
