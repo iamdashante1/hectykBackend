@@ -288,6 +288,13 @@ describe('project requests', () => {
     expect((await request(app).get('/api/projects').set(alice)).body.data.some((p: { name: string }) => p.name === 'Pitch only')).toBe(false);
     expect((await request(app).get(`/api/projects/${pitch.body.data._id}`).set(alice)).status).toBe(404);
   });
+  it('caps the briefs waiting for the team at 10 per account', async () => {
+    const carol = { 'x-test-user': 'user_carol' };
+    for (let i = 0; i < 10; i++) expect((await request(app).post('/api/projects/requests').set(carol).send({ ...brief, name: `Brief ${i}` })).status).toBe(201);
+    const over = await request(app).post('/api/projects/requests').set(carol).send(brief);
+    expect(over.status).toBe(429);
+    expect(over.body.error.code).toBe('too_many_requests');
+  });
   it('refuses a brief that is too short, too long or of an unknown type', async () => {
     expect((await request(app).post('/api/projects/requests').set(alice).send({ ...brief, goal: 'short' })).status).toBe(422);
     expect((await request(app).post('/api/projects/requests').set(alice).send({ ...brief, goal: 'x'.repeat(2001) })).status).toBe(422);

@@ -38,14 +38,19 @@ export const getById: RequestHandler = async (req, res, next) => {
  * their projects straight away; the team is alerted and accepts it (→ onboarding) or declines it. Team members create it
  * for their account owner, like everything else they do.
  */
+const MAX_OPEN_REQUESTS = 10;
 export const postProjectRequest: RequestHandler = async (req, res, next) => {
   try {
     const b = projectRequestSchema.parse(req.body);
     const owner = ownerOf(req);
+    // A cap on briefs still waiting for the team, so a stuck form or a script can't flood the queue.
+    if (await Project.countDocuments({ clerkUserId: owner, status: 'requested' }) >= MAX_OPEN_REQUESTS) {
+      throw new HttpError(429, 'too_many_requests', `You have ${MAX_OPEN_REQUESTS} briefs waiting for the team. They'll reply soon; email them if it's urgent.`);
+    }
     const { name, ...brief } = b;
     const p = await Project.create({ clerkUserId: owner, name, status: 'requested', brief: { ...brief, deadline: brief.deadline || undefined } });
     await audit(req, 'project.request', p.id, `Client asked for "${p.name}" (${b.type})`);
-    await notifyStaff({ title: `New project request: ${p.name}`, body: `${b.type}. ${b.goal.slice(0, 140)}`, url: `/portal/staff/projects/${p.id}` });
+    await notifyStaff({ title: `New project request: ${p.name}`, body: `${b.type}. ${b.goal.slice(0, 140)}`, url: `/(app)/project/${p.id}` }); // a screen in the team's mobile app, like every staff alert
     res.status(201).json({ data: p });
   } catch (e) { next(e); }
 };
