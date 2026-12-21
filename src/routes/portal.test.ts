@@ -179,6 +179,32 @@ describe('onboarding', () => {
     expect((await request(app).put('/api/onboarding').set(c).send({ step: 4, answers: {} })).status).toBe(409);
     expect((await request(app).get('/api/onboarding').set(bob)).body.data).toBeNull();
   });
+
+  it('tells /api/me where an owner is with onboarding, and never prompts team members', async () => {
+    const d = { 'x-test-user': 'user_omar' };
+    expect((await request(app).get('/api/me').set(d)).body.data.onboarding).toBe('none');
+    await request(app).put('/api/onboarding').set(d).send({ step: 1, answers: { org: 'Omar Co' } });
+    expect((await request(app).get('/api/me').set(d)).body.data.onboarding).toBe('started');
+    const full = { org: 'Omar Co', desc: 'Cafe', kind: 'New website', goals: 'Bookings', meet: 'Online' };
+    await request(app).put('/api/onboarding').set(d).send({ step: 4, answers: full });
+    expect((await request(app).post('/api/onboarding/complete').set(d)).status).toBe(200);
+    expect((await request(app).get('/api/me').set(d)).body.data.onboarding).toBe('done');
+    // Submitting twice (a second tab) says so plainly instead of "not found".
+    const again = await request(app).post('/api/onboarding/complete').set(d);
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe('already_completed');
+    const member = await request(app).get('/api/me').set({ 'x-test-user': 'user_dmember', 'x-test-owner': 'user_omar' });
+    expect(member.body.data.onboarding).toBeUndefined();
+    expect((await request(app).get('/api/me').set({ 'x-test-user': 'user_staffo', 'x-test-role': 'team' })).body.data.onboarding).toBeUndefined();
+  });
+
+  it('reports a database failure on save as an error, not as "already submitted"', async () => {
+    const { Onboarding } = await import('../models/Work.js');
+    const spy = vi.spyOn(Onboarding, 'findOneAndUpdate').mockImplementationOnce((() => Promise.reject(new Error('db down'))) as never);
+    const res = await request(app).put('/api/onboarding').set({ 'x-test-user': 'user_eve2' }).send({ step: 1, answers: { org: 'Eve' } });
+    spy.mockRestore();
+    expect(res.status).toBe(500);
+  });
 });
 
 describe('onboarding as the portal asks it now', () => {

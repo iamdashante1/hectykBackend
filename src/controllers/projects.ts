@@ -94,8 +94,12 @@ export const putOnboarding: RequestHandler = async (req, res, next) => {
       { clerkUserId: ownerOf(req), completedAt: { $exists: false } },
       { $set: { step: b.step, answers: b.answers } },
       { upsert: true, returnDocument: 'after' },
-    ).catch(() => null);
-    // A completed onboarding is final: it is not silently reopened by a later save.
+    ).catch((e: { code?: number }) => {
+      // A completed onboarding is final: the filter misses it, the upsert then collides with it (duplicate key).
+      // Only that means "already submitted"; any other failure is a real error and goes to the error handler.
+      if (e?.code === 11000) return null;
+      throw e;
+    });
     if (!doc) return void res.status(409).json({ error: { code: 'already_completed', message: 'Onboarding has already been submitted' } });
     res.json({ data: doc });
   } catch (e) { next(e); }
@@ -119,7 +123,8 @@ export const putOnboardingDetails: RequestHandler = async (req, res, next) => {
 export const postOnboardingComplete: RequestHandler = async (req, res, next) => {
   try {
     const owner = ownerOf(req);
-    const current = await Onboarding.findOne({ clerkUserId: owner, completedAt: { $exists: false } });
+    const current = await Onboarding.findOne({ clerkUserId: owner });
+    if (current?.completedAt) throw new HttpError(409, 'already_completed', 'Onboarding has already been submitted');
     if (!current) throw notFound('Onboarding in progress');
     const answers = current.answers as unknown as Map<string, string>;
     const missing = submitProblems((k) => answers.get(k)); // the questions onboarding asks (schemas/onboarding.ts)
@@ -135,7 +140,7 @@ export const postOnboardingComplete: RequestHandler = async (req, res, next) => 
       if (who?.email && !answers.get('email')?.trim()) fill['answers.email'] = who.email;
     }
     const doc = await Onboarding.findOneAndUpdate({ clerkUserId: owner, completedAt: { $exists: false } }, { $set: { ...fill, completedAt: new Date() } }, { returnDocument: 'after' });
-    if (!doc) throw notFound('Onboarding in progress');
+    if (!doc) throw new HttpError(409, 'already_completed', 'Onboarding has already been submitted'); // submitted meanwhile (another tab)
 
     // The page tells the client their answers go to the team for review: make sure the team hears about it.
     const org = (doc.answers as unknown as Map<string, string>).get('org') ?? 'A client';

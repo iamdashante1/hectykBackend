@@ -23,6 +23,8 @@ import { cloudinaryConfigured } from './services/cloudinary.js';
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
+  // Before the rate limiters: behind Railway's proxy, req.ip must be the visitor, not the proxy.
+  app.set('trust proxy', env.TRUST_PROXY);
   app.use(helmet());
   app.use(requestLog);
   app.use(cors({ origin: [env.APP_URL.replace(/\/$/, ''), ...env.CORS_ORIGINS], credentials: true }));

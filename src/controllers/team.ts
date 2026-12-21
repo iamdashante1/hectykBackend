@@ -67,8 +67,14 @@ export const getMe: RequestHandler = async (req, res, next) => {
         };
       }
     }
+    // Account owners are sent to onboarding until they submit it. Team members and staff never are.
+    let onboarding: 'none' | 'started' | 'done' | undefined;
+    if (p.role === 'client' && p.orgRole === 'owner') {
+      const o = await Onboarding.findOne({ clerkUserId: ownerOf(req) }).select('completedAt').lean();
+      onboarding = !o ? 'none' : o.completedAt ? 'done' : 'started';
+    }
     res.json({ data: {
-      userId: p.clerkUserId, role: p.role, orgRole: p.role === 'client' ? p.orgRole : undefined, ownerId: ownerOf(req),
+      userId: p.clerkUserId, role: p.role, orgRole: p.role === 'client' ? p.orgRole : undefined, ownerId: ownerOf(req), onboarding,
       invoices: p.role !== 'client' || canSeeInvoices(p), ...(invitation ? { invitation } : {}),
     } });
   } catch (e) { next(e); }

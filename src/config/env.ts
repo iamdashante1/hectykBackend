@@ -36,6 +36,10 @@ const schema = z.object({
   PORTAL_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // Signs newsletter unsubscribe links. Falls back to CLERK_SECRET_KEY so links work without extra setup.
   PAY_LINK_SECRET: z.string().min(16).optional(),
+  // How many proxies sit in front of the API (Railway puts one there). Express then reads the client's real IP from
+  // X-Forwarded-For, so rate limits apply per visitor, not to everyone at once. Unset: 1 in production, none elsewhere.
+  // 'false' or '0' turns it off.
+  TRUST_PROXY: z.string().regex(/^(\d+|true|false)$/).optional(),
 }).superRefine((v, ctx) => {
   if (v.NODE_ENV !== 'production') return;
   for (const k of ['CLERK_PUBLISHABLE_KEY', 'CLERK_SECRET_KEY'] as const)
@@ -52,4 +56,9 @@ if (!parsed.success) {
   for (const i of parsed.error.issues) console.error(`  - ${i.path.join('.')}: ${i.message}`);
   process.exit(1);
 }
-export const env = parsed.data;
+const trustProxy = (v: string | undefined, prod: boolean): number | false => {
+  if (v === undefined) return prod ? 1 : false;
+  if (v === 'false' || v === '0') return false;
+  return v === 'true' ? 1 : Number(v);
+};
+export const env = { ...parsed.data, TRUST_PROXY: trustProxy(parsed.data.TRUST_PROXY, parsed.data.NODE_ENV === 'production') };
