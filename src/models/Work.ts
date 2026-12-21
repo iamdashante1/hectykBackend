@@ -64,6 +64,7 @@ const preferenceSchema = new Schema(
     text: { type: Number, enum: [100, 115, 130], default: 100 },
     contrast: { type: String, enum: ['system', 'more'], default: 'system' },
     links: { type: Boolean, default: false },
+    tourDone: { type: Boolean, default: false }, // finished or skipped the dashboard tour, so it doesn't start again
     emails: {
       updates: { type: Boolean, default: true },
       meetings: { type: Boolean, default: true },

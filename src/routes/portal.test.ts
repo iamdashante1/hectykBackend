@@ -286,6 +286,14 @@ describe('preferences', () => {
     expect((await request(app).get('/api/preferences').set(bob)).body.data).toBeNull();
   });
 
+  it('remembers that the dashboard tour was finished or skipped', async () => {
+    const first = await request(app).put('/api/preferences').set(alice).send({ theme: 'light' });
+    expect(first.body.data.tourDone).toBe(false);
+    await request(app).put('/api/preferences').set(alice).send({ tourDone: true }).expect(200);
+    expect((await request(app).get('/api/preferences').set(alice)).body.data).toMatchObject({ tourDone: true, theme: 'light' });
+    expect((await request(app).put('/api/preferences').set(alice).send({ tourDone: 'yes' })).status).toBe(422);
+  });
+
   it('saves notification-bell choices on their own, and the bell honours them', async () => {
     const { pushNotification } = await import('../services/push.js');
     const { Notification } = await import('../models/Desk.js');
