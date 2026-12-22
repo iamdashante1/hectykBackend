@@ -1,6 +1,8 @@
 import express, { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import * as c from '../controllers/public.js';
+import * as signing from '../controllers/signing.js';
+import * as proposals from '../controllers/proposals.js';
 
 // Unauthenticated write endpoints get a much tighter limit than the global one.
 const formLimit = rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: { code: 'rate_limited', message: 'Too many requests. Please try again later.' } } });
@@ -13,4 +15,13 @@ publicRouter.post('/inquiries', formLimit, c.postInquiries);
 publicRouter.post('/newsletter', formLimit, c.postNewsletter);
 publicRouter.get('/newsletter/unsubscribe', unsubLimit, c.getNewsletterUnsubscribe);
 publicRouter.post('/newsletter/unsubscribe', unsubLimit, express.urlencoded({ extended: false, limit: '2kb' }), c.postNewsletterUnsubscribe);
+// Contract signing by link (controllers/signing.ts). GET only shows the page (mail scanners open links); POST signs.
+const signLimit = rateLimit({ windowMs: 60_000, limit: process.env.VITEST ? 1000 : 20, standardHeaders: true, legacyHeaders: false });
+publicRouter.get('/sign/:token', signLimit, signing.getSign);
+publicRouter.post('/sign/:token', signLimit, express.urlencoded({ extended: false, limit: '4kb' }), signing.postSign);
+// Proposal review by link (controllers/proposals.ts): GET shows it, POST accepts it; the PDF links need no account.
+publicRouter.get('/proposal/:token', signLimit, proposals.getProposalPage);
+publicRouter.post('/proposal/:token', signLimit, express.urlencoded({ extended: false, limit: '4kb' }), proposals.postProposalAccept);
+publicRouter.get('/proposal/:token/pdf', signLimit, proposals.getProposalPdf);
+publicRouter.get('/proposal-pdf/:id/:n', signLimit, proposals.getSignedPdf);
 publicRouter.post('/client-errors', rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false }), c.postClientErrors);

@@ -290,3 +290,51 @@ describe('newsletter', () => {
     expect(text).toContain('Unsubscribe: https://api.example.com/api/newsletter/unsubscribe?s=x&t=y');
   });
 });
+
+describe('retainers', () => {
+  const body = { clientId: 'user_alice', clientName: 'Alice', clientEmail: 'alice@example.com', title: 'Care plan', dayOfMonth: 5, lines: [{ description: 'Care', quantity: 1, unitAmount: 250_000 }] };
+
+  it('is staff only and validates', async () => {
+    expect((await request(app).get('/api/staff/retainers').set(alice)).status).toBe(403);
+    expect((await request(app).post('/api/staff/retainers').set(alice).send(body)).status).toBe(403);
+    expect((await request(app).post('/api/staff/retainers').set(staff).send({ ...body, dayOfMonth: 31 })).status).toBe(422);
+    expect((await request(app).post('/api/staff/retainers').set(staff).send({ ...body, lines: [] })).status).toBe(422);
+  });
+
+  it('starts paused with no run date; switching on schedules it; pausing clears it; ended is final', async () => {
+    const r = await request(app).post('/api/staff/retainers').set(team).send(body);
+    expect(r.status).toBe(201);
+    expect(r.body.data.status).toBe('paused');
+    expect(r.body.data.nextRunAt).toBeUndefined();
+    expect(r.body.data.monthlyTotal).toBe(250_000);
+    const id = r.body.data._id;
+    const on = await request(app).patch(`/api/staff/retainers/${id}`).set(staff).send({ status: 'active' });
+    expect(new Date(on.body.data.nextRunAt).getUTCDate()).toBe(5);
+    expect(new Date(on.body.data.nextRunAt).getTime()).toBeGreaterThan(Date.now());
+    expect((await request(app).patch(`/api/staff/retainers/${id}`).set(staff).send({ status: 'paused' })).body.data.nextRunAt).toBeUndefined();
+    expect((await request(app).patch(`/api/staff/retainers/${id}`).set(staff).send({ status: 'ended' })).body.data.endedAt).toBeTruthy();
+    expect((await request(app).patch(`/api/staff/retainers/${id}`).set(staff).send({ status: 'active' })).status).toBe(409);
+    expect((await auditFor(id)).map((a) => a.action)).toContain('retainer.update');
+  });
+
+  it('switching back on never schedules a month already billed', async () => {
+    const r = await request(app).post('/api/staff/retainers').set(staff).send({ ...body, dayOfMonth: 28 });
+    const thisMonth = new Date().toISOString().slice(0, 7);
+    const { Retainer } = await import('../models/Retainer.js');
+    await Retainer.updateOne({ _id: r.body.data._id }, { $set: { lastPeriod: thisMonth } });
+    const on = await request(app).patch(`/api/staff/retainers/${r.body.data._id}`).set(staff).send({ status: 'active' });
+    expect(on.body.data.nextRunAt.slice(0, 7)).not.toBe(thisMonth);
+  });
+
+  it('lists by client and shows drafted invoices', async () => {
+    const r = await request(app).post('/api/staff/retainers').set(staff).send({ ...body, clientId: 'user_retained' });
+    const list = await request(app).get('/api/staff/retainers?clientId=user_retained').set(staff);
+    expect(list.body.data).toHaveLength(1);
+    const one = await request(app).get(`/api/staff/retainers/${r.body.data._id}`).set(staff);
+    expect(one.body.data.invoices).toEqual([]);
+  });
+
+  it('queues count retainer drafts', async () => {
+    expect(typeof (await request(app).get('/api/staff/queues').set(staff)).body.data.retainerDrafts).toBe('number');
+  });
+});

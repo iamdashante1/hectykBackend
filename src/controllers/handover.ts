@@ -2,7 +2,7 @@ import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
-import { isStaff, ownerOf, scopeUserId } from '../lib/access.js';
+import { canSeeProject, isStaff, limitedProjects, ownerOf, scopeUserId } from '../lib/access.js';
 import { Handover } from '../models/Handover.js';
 import { Project } from '../models/Work.js';
 import { handoverPublished } from '../services/clientUpdates.js';
@@ -12,7 +12,8 @@ import { putSchema } from '../schemas/handover.js';
 export const getHandover: RequestHandler = async (req, res, next) => {
   try {
     const all = isStaff(req) && typeof req.query.clientId !== 'string'; // staff see every project's handover
-    res.json({ data: await Handover.find(all ? {} : { clerkUserId: scopeUserId(req) }).limit(200) });
+    const only = limitedProjects(req);
+    res.json({ data: await Handover.find(all ? {} : { clerkUserId: scopeUserId(req), ...(only ? { projectId: { $in: only } } : {}) }).limit(200) });
   } catch (e) { next(e); }
 };
 
@@ -36,7 +37,7 @@ export const patchByProjectIdChecklistByIndex: RequestHandler = async (req, res,
     const { done } = z.object({ done: z.boolean() }).parse(req.body);
     const i = Number(req.params.index);
     const h = await Handover.findOne({ projectId: req.params.projectId, clerkUserId: ownerOf(req) });
-    if (!h || !Number.isInteger(i) || !h.checklist[i]) throw notFound('Checklist item');
+    if (!h || !canSeeProject(req, h.projectId) || !Number.isInteger(i) || !h.checklist[i]) throw notFound('Checklist item');
     if (h.checklist[i].owner !== 'client') throw new HttpError(403, 'forbidden', 'Only the Hectyk team can update that item');
     h.checklist[i].done = done;
     await h.save();

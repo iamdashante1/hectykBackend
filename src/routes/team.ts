@@ -10,6 +10,7 @@ meRouter.get('/', c.getMe);
 export const teamRouter = Router();
 teamRouter.use(requireAuth);
 teamRouter.get('/', c.getTeam);
+teamRouter.get('/activity', c.getTeamActivity);
 teamRouter.post('/invites', c.postTeamInvites);
 teamRouter.delete('/invites/:id', c.deleteTeamInvitesById);
 teamRouter.post('/invites/:id/resend', c.postTeamInvitesResend);
@@ -25,6 +26,7 @@ export const staffRouter = Router();
 staffRouter.use(requireAuth, requireRole('admin', 'team'));
 staffRouter.get('/clients', c.getStaffClients);
 staffRouter.get('/clients/:clerkUserId/team', c.getStaffClientTeam);
+staffRouter.get('/clients/:clerkUserId/activity', c.getStaffClientActivity);
 staffRouter.post('/people', c.postStaffPeople);
 staffRouter.get('/queues', c.getStaffQueues);
 staffRouter.get('/onboarding/:clerkUserId', getStaffOnboarding); // a client's onboarding, read-only

@@ -2,7 +2,7 @@ import { Schema, model } from 'mongoose';
 
 const lineSchema = new Schema(
   {
-    kind: { type: String, enum: ['tier', 'addon'], required: true },
+    kind: { type: String, enum: ['tier', 'addon', 'custom'], required: true }, // custom = a staff-priced line (e.g. a scoped item)
     id: { type: String, required: true }, name: { type: String, required: true }, unit: { type: String, required: true },
     billing: { type: String, enum: ['one-time', 'monthly'], required: true },
     unitPrice: { type: Number, required: true }, qty: { type: Number, required: true }, lineTotal: { type: Number, required: true },
@@ -10,9 +10,39 @@ const lineSchema = new Schema(
   { _id: false },
 );
 
+// One version of a proposal. Versions are append-only: once a version is sent (`sentAt`) it never changes again; editing a
+// sent proposal makes the next version. `items` is what was asked of the catalogue (re-priced on the server); `lines` the result.
+const versionSchema = new Schema(
+  {
+    n: { type: Number, required: true },
+    tierId: { type: String, required: true },
+    items: { type: [new Schema({ id: String, qty: Number }, { _id: false })], default: [] },
+    customLines: { type: [new Schema({ name: String, unitPrice: Number, qty: Number, billing: { type: String, enum: ['one-time', 'monthly'] } }, { _id: false })], default: [] },
+    lines: { type: [lineSchema], required: true },
+    discount: { type: Number, default: 0 }, // whole JMD off the one-time total
+    oneTimeTotal: { type: Number, required: true },
+    monthlyTotal: { type: Number, required: true },
+    catalogVersion: { type: Number, required: true },
+    notes: { type: String, trim: true, maxlength: 3000 },
+    validUntil: Date,
+    createdBy: String,
+    sentAt: Date,
+  },
+  { _id: false, timestamps: { createdAt: true, updatedAt: false } },
+);
+
 // Everything priced is copied onto the quote, so later catalogue changes never alter an agreement already issued.
+// The top-level tierId/lines/totals mirror the CURRENT version (so lists and the portal read one place); `versions` is the record.
 const quoteSchema = new Schema(
   {
+    title: { type: String, trim: true, maxlength: 200 }, // e.g. "Coastline Retreats website"; set by staff
+    clientId: { type: String, index: true }, // a client chosen by staff (Clerk id or local_<id>); configurator quotes use clerkUserId
+    versions: { type: [versionSchema], default: [] },
+    currentVersion: Number,
+    acceptedVersion: Number,
+    acceptance: { name: String, ip: String, userAgent: String, at: Date },
+    viewTokenHash: { type: String, index: { unique: true, sparse: true } },
+    viewTokenExpiresAt: Date,
     number: { type: String, required: true, unique: true },
     tierId: { type: String, required: true },
     lines: { type: [lineSchema], required: true },
@@ -39,4 +69,6 @@ const quoteSchema = new Schema(
   { timestamps: true },
 );
 
+quoteSchema.set('toJSON', { transform: (_d, r: Record<string, unknown>) => { delete r.viewTokenHash; return r; } });
 export const Quote = model('Quote', quoteSchema);
+export type QuoteDoc = InstanceType<typeof Quote>;

@@ -1,0 +1,61 @@
+import type { RequestHandler } from 'express';
+import { idParam } from '../lib/access.js';
+import { audit } from '../lib/audit.js';
+import { HttpError, notFound } from '../lib/errors.js';
+import { Invoice } from '../models/Invoice.js';
+import { Retainer, nextRun } from '../models/Retainer.js';
+import { retainerCreate, retainerPatch, retainerQuery } from '../schemas/retainers.js';
+
+/** Staff manage retainers (monthly billing). The job jobs/retainerInvoices.ts drafts the invoices. */
+
+export const getRetainers: RequestHandler = async (req, res, next) => {
+  try {
+    const q = retainerQuery.parse(req.query);
+    res.json({ data: await Retainer.find({ ...(q.clientId ? { clientId: q.clientId } : {}), ...(q.status ? { status: q.status } : {}) }).sort({ status: 1, createdAt: -1 }).limit(200) });
+  } catch (e) { next(e); }
+};
+
+/** One retainer with the invoices it has drafted, newest first. */
+export const getRetainerById: RequestHandler = async (req, res, next) => {
+  try {
+    const r = await Retainer.findById(idParam(req));
+    if (!r) throw notFound('Retainer');
+    const invoices = await Invoice.find({ retainerId: r.id }).sort({ period: -1 }).limit(36).select('number status total currency period dueDate issuedAt paidAt');
+    res.json({ data: { ...r.toJSON(), invoices } });
+  } catch (e) { next(e); }
+};
+
+export const postRetainer: RequestHandler = async (req, res, next) => {
+  try {
+    const b = retainerCreate.parse(req.body);
+    const r = await Retainer.create({ ...b, nextRunAt: b.status === 'active' ? nextRun(b.dayOfMonth, new Date()) : undefined });
+    await audit(req, 'retainer.create', r.id, `Retainer "${r.title}" for ${r.clientName} (${b.status})`);
+    res.status(201).json({ data: r });
+  } catch (e) { next(e); }
+};
+
+/** Edits apply to invoices drafted from now on; ones already drafted are edited like any draft invoice. */
+export const patchRetainer: RequestHandler = async (req, res, next) => {
+  try {
+    const b = retainerPatch.parse(req.body);
+    const r = await Retainer.findById(idParam(req));
+    if (!r) throw notFound('Retainer');
+    if (r.status === 'ended') throw new HttpError(409, 'invalid_state', 'An ended retainer can’t change. Make a new one.');
+    for (const k of ['clientName', 'clientEmail', 'title', 'dueDays'] as const) if (b[k] !== undefined) r.set(k, b[k]);
+    if (b.lines) r.set('lines', b.lines);
+    const dayChanged = b.dayOfMonth !== undefined && b.dayOfMonth !== r.dayOfMonth;
+    if (b.dayOfMonth !== undefined) r.dayOfMonth = b.dayOfMonth;
+    const before = r.status;
+    if (b.status && b.status !== r.status) {
+      r.status = b.status;
+      if (b.status === 'ended') r.endedAt = new Date();
+    }
+    // Next run: from now, never in a month already billed. Cleared whenever it isn't active.
+    if (r.status === 'active' && (before !== 'active' || dayChanged)) r.nextRunAt = nextRun(r.dayOfMonth, new Date(), r.lastPeriod);
+    if (r.status !== 'active') r.nextRunAt = undefined;
+    await r.save();
+    const what = b.status && b.status !== before ? { active: 'switched on', paused: 'paused', ended: 'ended' }[b.status] : 'edited';
+    await audit(req, 'retainer.update', r.id, `Retainer "${r.title}" ${what}`);
+    res.json({ data: r });
+  } catch (e) { next(e); }
+};

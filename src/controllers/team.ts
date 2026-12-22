@@ -2,8 +2,8 @@ import type { RequestHandler } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { HttpError } from '../lib/errors.js';
-import { isStaff, ownerOf } from '../lib/access.js';
-import { INVITE_DAYS, Invitation, MAX_SEATS, Membership, RESEND_GAP_MS, inviteExpiry, inviteState } from '../models/Team.js';
+import { isStaff, limitedProjects, ownerOf } from '../lib/access.js';
+import { INVITE_DAYS, Invitation, MAX_SEATS, Membership, RESEND_GAP_MS, TeamEvent, inviteExpiry, inviteState } from '../models/Team.js';
 import { Meeting, SupportRequest } from '../models/Desk.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 import { Invoice } from '../models/Invoice.js';
@@ -17,6 +17,7 @@ import { audit } from '../lib/audit.js';
 import { requiredVariables } from '../email/templates.js';
 import { transferAccount } from '../services/accounts.js';
 import { canSeeInvoices } from '../middleware/auth.js';
+import { teamEvent } from '../services/teamEvents.js';
 
 /** Handlers for routes/team.ts (wiring, paths and middleware live there). */
 
@@ -28,7 +29,20 @@ export async function accountName(ownerId: string, ownerName?: string) {
 
 export const clientOnly = (req: Request) => { if (isStaff(req)) throw new HttpError(403, 'forbidden', 'Teams belong to client accounts'); };
 
-export const ownerOnly = (req: Request) => { clientOnly(req); if (req.principal!.orgRole === 'member') throw new HttpError(403, 'forbidden', 'Only the account owner can manage the team'); };
+export const ownerOnly = (req: Request) => { clientOnly(req); if (req.principal!.orgRole === 'member') throw new HttpError(403, 'forbidden', 'Only the account owner can do that'); };
+
+/** Invite, resend, cancel invitations and remove plain members: the owner, or a member the owner made a team admin. */
+export const manageTeam = (req: Request) => {
+  clientOnly(req);
+  if (req.principal!.orgRole === 'member' && !req.principal!.teamAdmin) throw new HttpError(403, 'forbidden', 'Only the account owner or a team admin can manage the team');
+};
+const canManage = (req: Request) => req.principal!.orgRole !== 'member' || !!req.principal!.teamAdmin;
+
+/** What a member row says about access, for the portal and the staff app. */
+const access = (m: { canBill?: boolean | null; role?: string | null; allProjects?: boolean | null; projectIds?: string[] | null }) => ({
+  canBill: !!m.canBill, role: m.role === 'admin' ? 'admin' as const : 'member' as const,
+  allProjects: m.role === 'admin' || m.allProjects !== false, projectIds: (m.projectIds ?? []).map(String),
+});
 
 /** Someone with their own projects or invoices is never moved onto a team, so no one loses data by being invited. */
 const hasOwnWork = async (id: string) => (await Promise.all([Project.exists({ clerkUserId: id }), Invoice.exists({ clerkUserId: id })])).some(Boolean);
@@ -119,6 +133,7 @@ export const postInviteAccept: RequestHandler = async (req, res, next) => {
       data: { member_name: people[me]?.name || email, organization_name: org, event_date: day(new Date()), role: 'Team member', dashboard_url: portalLink('/team'), settings_url: portalLink('/team') },
     });
     await audit(req, 'team.join', invite.ownerId, `${email} joined ${org}`);
+    await teamEvent(req, invite.ownerId, { kind: 'join', summary: `${people[me]?.name || email} joined the team`, url: '/portal/team' }, { label: people[me]?.name || email });
     res.json({ data: { ownerId: invite.ownerId, organization: org } });
   } catch (e) { next(e); }
 };
@@ -131,6 +146,7 @@ export const postInviteDecline: RequestHandler = async (req, res, next) => {
     await Invitation.updateOne({ _id: invite._id }, { $set: { status: blocked ? 'blocked' : 'declined', answeredAt: new Date() } });
     if (!blocked) await pushNotification(invite.ownerId, { title: `${email} declined your invitation`, url: '/portal/team' });
     await audit(req, 'team.decline', invite.ownerId, `${email} ${blocked ? 'could not join' : 'declined'}`);
+    await teamEvent(req, invite.ownerId, { kind: 'decline', summary: blocked ? `${email} couldn’t join (they have their own Hectyk account)` : `${email} declined the invitation` }, { label: email });
     res.status(204).end();
   } catch (e) { next(e); }
 };
@@ -142,13 +158,16 @@ export const getTeam: RequestHandler = async (req, res, next) => {
     const [members, invites] = await Promise.all([Membership.find({ ownerId: owner }).sort({ createdAt: 1 }).lean(), Invitation.find({ ownerId: owner }).sort({ createdAt: 1 }).lean()]);
     const people = await describeUsers([owner, ...members.map((m) => m.memberId)]);
     const youAreOwner = req.principal!.orgRole !== 'member';
+    const manage = canManage(req);
     res.json({ data: {
       owner: { userId: owner, name: people[owner]?.name ?? '', email: people[owner]?.email ?? '' },
-      members: members.map((m) => ({ memberId: m.memberId, email: m.email, name: people[m.memberId]?.name ?? '', canBill: !!m.canBill, createdAt: m.createdAt })),
-      // Only the owner sees the invitation list; members see who is on the team.
-      invites: youAreOwner ? invites.map((i) => ({ _id: String(i._id), email: i.email, createdAt: i.createdAt, sentAt: i.sentAt ?? i.createdAt, expiresAt: inviteExpiry(i), state: inviteState(i) })) : [],
+      members: members.map((m) => ({ memberId: m.memberId, email: m.email, name: people[m.memberId]?.name ?? '', ...access(m), createdAt: m.createdAt })),
+      // The owner and team admins see the invitation list; other members see who is on the team.
+      invites: manage ? invites.map((i) => ({ _id: String(i._id), email: i.email, createdAt: i.createdAt, sentAt: i.sentAt ?? i.createdAt, expiresAt: inviteExpiry(i), state: inviteState(i) })) : [],
       seats: { used: members.length + 1, max: MAX_SEATS, held: invites.filter((i) => inviteState(i) === 'pending').length },
       youAreOwner,
+      youAreAdmin: !!req.principal!.teamAdmin,
+      canManage: manage,
       you: req.principal!.clerkUserId,
     } });
   } catch (e) { next(e); }
@@ -175,7 +194,7 @@ async function sendInvite(req: Request, invite: { id: string; email: string; exp
 
 export const postTeamInvites: RequestHandler = async (req, res, next) => {
   try {
-    ownerOnly(req);
+    manageTeam(req);
     const { email } = z.object({ email: z.string().trim().toLowerCase().email().max(200) }).parse(req.body);
     const owner = ownerOf(req);
     if (email === (await getUserEmail(owner))?.toLowerCase()) throw new HttpError(422, 'invalid', 'That is your own email address');
@@ -188,6 +207,7 @@ export const postTeamInvites: RequestHandler = async (req, res, next) => {
     });
     await sendInvite(req, doc, owner);
     await audit(req, 'team.invite', owner, `Invited ${email}`);
+    await teamEvent(req, owner, { kind: 'invite', summary: `Invited ${email}`, url: '/portal/team' });
     res.status(201).json({ data: doc });
   } catch (e) { next(e); }
 };
@@ -195,7 +215,7 @@ export const postTeamInvites: RequestHandler = async (req, res, next) => {
 /** Sends an invitation again with a fresh INVITE_DAYS: for one that expired, was declined, or got lost. */
 export const postTeamInvitesResend: RequestHandler = async (req, res, next) => {
   try {
-    ownerOnly(req);
+    manageTeam(req);
     const owner = ownerOf(req);
     const invite = await Invitation.findOne({ _id: req.params.id, ownerId: owner }).catch(() => null);
     if (!invite) throw new HttpError(404, 'not_found', 'Invitation not found');
@@ -212,10 +232,11 @@ export const postTeamInvitesResend: RequestHandler = async (req, res, next) => {
 
 export const deleteTeamInvitesById: RequestHandler = async (req, res, next) => {
   try {
-    ownerOnly(req);
+    manageTeam(req);
     const doc = await Invitation.findOneAndDelete({ _id: req.params.id, ownerId: ownerOf(req) }).catch(() => null);
     if (!doc) throw new HttpError(404, 'not_found', 'Invitation not found');
     await audit(req, 'team.invite.cancel', ownerOf(req), `Cancelled the invitation to ${doc.email}`);
+    await teamEvent(req, ownerOf(req), { kind: 'invite_cancel', summary: `Cancelled the invitation to ${doc.email}` });
     res.status(204).end();
   } catch (e) { next(e); }
 };
@@ -232,33 +253,87 @@ async function tellAccess(memberId: string, owner: string, key: string, title: s
 
 export const deleteTeamMembersByMemberId: RequestHandler = async (req, res, next) => {
   try {
-    ownerOnly(req);
+    manageTeam(req);
     const owner = ownerOf(req);
-    const doc = await Membership.findOneAndDelete({ memberId: req.params.memberId, ownerId: owner });
+    const memberId = z.string().min(1).max(100).parse(req.params.memberId);
+    const target = await Membership.findOne({ memberId, ownerId: owner }).lean();
+    if (!target) throw new HttpError(404, 'not_found', 'Team member not found');
+    // A team admin removes plain members only: never the owner, another admin, or themselves (that's Leave).
+    if (req.principal!.orgRole === 'member') {
+      if (memberId === req.principal!.clerkUserId) throw new HttpError(409, 'invalid_state', 'Use Leave team to remove yourself');
+      if (target.role === 'admin') throw new HttpError(403, 'forbidden', 'Only the account owner can remove a team admin');
+    }
+    const doc = await Membership.findOneAndDelete({ memberId, ownerId: owner });
     if (!doc) throw new HttpError(404, 'not_found', 'Team member not found');
     const org = await accountName(owner);
-    await tellAccess(doc.memberId, owner, `removed-${doc.id}`, `You no longer have access to ${org}`, `The account owner removed you from the ${org} team on Hectyk. You can still sign in to your own account. If this is a mistake, ask them to invite you again.`);
+    const by = req.principal!.orgRole === 'member' ? 'A team admin' : 'The account owner';
+    await tellAccess(doc.memberId, owner, `removed-${doc.id}`, `You no longer have access to ${org}`, `${by} removed you from the ${org} team on Hectyk. You can still sign in to your own account. If this is a mistake, ask them to invite you again.`);
     await audit(req, 'team.remove', owner, `Removed ${doc.email}`);
+    await teamEvent(req, owner, { kind: 'remove', summary: `Removed ${doc.email} from the team`, url: '/portal/team' });
     res.status(204).end();
   } catch (e) { next(e); }
 };
 
-/** Owner: give or take away a member's invoice access. */
+const patchMemberSchema = z.object({
+  invoices: z.boolean().optional(),
+  role: z.enum(['member', 'admin']).optional(),
+  allProjects: z.boolean().optional(),
+  projectIds: z.array(z.string().regex(/^[a-f0-9]{24}$/i)).max(200).optional(),
+}).strict().refine((b) => Object.values(b).some((v) => v !== undefined), 'Nothing to change');
+
+/** Owner: a member's invoice access, role (member or team admin) and which projects they see. Each change is emailed to them. */
 export const patchTeamMembersByMemberId: RequestHandler = async (req, res, next) => {
   try {
     ownerOnly(req);
-    const { invoices } = z.object({ invoices: z.boolean() }).strict().parse(req.body);
+    const b = patchMemberSchema.parse(req.body);
     const owner = ownerOf(req);
-    const before = await Membership.findOneAndUpdate({ memberId: req.params.memberId, ownerId: owner }, { $set: { canBill: invoices } });
-    if (!before) throw new HttpError(404, 'not_found', 'Team member not found');
-    if (!!before.canBill !== invoices) {
-      const org = await accountName(owner);
-      await tellAccess(before.memberId, owner, `bill-${before.id}-${invoices}-${Date.now()}`,
-        invoices ? 'You can now see invoices' : 'You can no longer see invoices',
-        invoices ? `You can now view and pay invoices for ${org} in your portal.` : `Invoices and payments for ${org} are no longer shown to you. Everything else on the team is unchanged.`);
-      await audit(req, 'team.role', owner, `${invoices ? 'Gave' : 'Took away'} invoice access for ${before.email}`);
+    const m = await Membership.findOne({ memberId: req.params.memberId, ownerId: owner });
+    if (!m) throw new HttpError(404, 'not_found', 'Team member not found');
+    const org = await accountName(owner);
+    const changes: { key: string; title: string; note: string; log: string }[] = [];
+
+    if (b.invoices !== undefined && !!m.canBill !== b.invoices) {
+      m.canBill = b.invoices;
+      changes.push(b.invoices
+        ? { key: 'bill-on', title: 'You can now see invoices', note: `You can now view and pay invoices for ${org} in your portal.`, log: `Gave invoice access to ${m.email}` }
+        : { key: 'bill-off', title: 'You can no longer see invoices', note: `Invoices and payments for ${org} are no longer shown to you. Everything else on the team is unchanged.`, log: `Took away invoice access from ${m.email}` });
     }
-    res.json({ data: { memberId: before.memberId, canBill: invoices } });
+    if (b.role !== undefined && (m.role ?? 'member') !== b.role) {
+      m.role = b.role;
+      changes.push(b.role === 'admin'
+        ? { key: 'admin-on', title: `You’re now a team admin for ${org}`, note: 'You can invite people to the team, resend or cancel invitations, and remove team members. The owner still decides invoice and project access.', log: `Made ${m.email} a team admin` }
+        : { key: 'admin-off', title: `You’re no longer a team admin for ${org}`, note: 'You can still see the team’s work, but inviting and removing people is now up to the owner.', log: `${m.email} is no longer a team admin` });
+    }
+    if (b.allProjects !== undefined || b.projectIds !== undefined) {
+      const all = b.allProjects ?? m.allProjects !== false;
+      let ids = b.projectIds ?? (m.projectIds ?? []).map(String);
+      if (!all) {
+        // Only this account's own projects (never a pitch, which the client can't see), whatever the browser sent.
+        const found = await Project.find({ _id: { $in: ids }, clerkUserId: owner, status: { $ne: 'pitch' } }).select('_id name').lean();
+        if (found.length !== new Set(ids).size) throw new HttpError(422, 'invalid', 'One of those projects isn’t on your account');
+        ids = found.map((p) => String(p._id));
+      }
+      const wasAll = m.allProjects !== false;
+      const sameIds = [...(m.projectIds ?? [])].map(String).sort().join(',') === [...ids].sort().join(',');
+      if (wasAll !== all || (!all && !sameIds)) {
+        m.allProjects = all;
+        if (!all) m.set('projectIds', ids);
+        const names = all ? [] : (await Project.find({ _id: { $in: ids } }).select('name').lean()).map((p) => p.name);
+        changes.push(all
+          ? { key: 'projects-all', title: `You can now see every ${org} project`, note: 'All of the team’s projects, files and handovers are now shown in your portal.', log: `${m.email} can see every project` }
+          : { key: `projects-${ids.length}`, title: `Your project access for ${org} changed`, note: names.length ? `You can now see: ${names.join(', ')}. Other projects and their files are hidden from you.` : 'No projects are shown to you for now. Ask the account owner if you need access.', log: `${m.email} can see ${names.length ? names.join(', ') : 'no projects'}` });
+      }
+    }
+
+    if (changes.length) {
+      await m.save();
+      for (const c of changes) {
+        await tellAccess(m.memberId, owner, `${c.key}-${m.id}-${Date.now()}`, c.title, c.note);
+        await audit(req, 'team.role', owner, c.log);
+        await teamEvent(req, owner, { kind: 'access', summary: c.log, url: '/portal/team' });
+      }
+    }
+    res.json({ data: { memberId: m.memberId, ...access(m) } });
   } catch (e) { next(e); }
 };
 
@@ -277,6 +352,8 @@ export const postTeamTransfer: RequestHandler = async (req, res, next) => {
     await transferAccount(from, memberId, fromEmail);
     await tellAccess(memberId, memberId, `owner-${from}-${memberId}`, `You’re now the owner of ${org}`, 'You can now see invoices and manage the team. The previous owner stays on the team as a member and can still see invoices.');
     await audit(req, 'team.transfer', memberId, `Moved ${org} from ${from} to ${memberId}`);
+    await TeamEvent.updateMany({ ownerId: from }, { $set: { ownerId: memberId } }); // the history moves with the account
+    await teamEvent(req, memberId, { kind: 'transfer', summary: `Handed the account to ${m.email}`, url: '/portal/team' });
     res.json({ data: { ownerId: memberId } });
   } catch (e) { next(e); }
 };
@@ -288,6 +365,7 @@ export const postTeamLeave: RequestHandler = async (req, res, next) => {
     if (!doc) throw new HttpError(409, 'invalid_state', 'You are not on a team');
     await pushNotification(doc.ownerId, { title: `${doc.email} left your team`, url: '/portal/team' });
     await audit(req, 'team.leave', doc.ownerId, `${doc.email} left the team`);
+    await teamEvent(req, doc.ownerId, { kind: 'leave', summary: `${doc.email} left the team`, url: '/portal/team' });
     res.status(204).end();
   } catch (e) { next(e); }
 };
@@ -302,9 +380,38 @@ export const getStaffClientTeam: RequestHandler = async (req, res, next) => {
     res.json({ data: {
       accountId: owner, organization: await accountName(owner, people[owner]?.name),
       owner: { userId: owner, name: people[owner]?.name ?? '', email: people[owner]?.email ?? '' },
-      members: members.map((m) => ({ memberId: m.memberId, email: m.email, name: people[m.memberId]?.name ?? '', canBill: !!m.canBill, joinedAt: m.createdAt })),
+      members: members.map((m) => ({ memberId: m.memberId, email: m.email, name: people[m.memberId]?.name ?? '', ...access(m), joinedAt: m.createdAt })),
       invites: invites.map((i) => ({ email: i.email, state: inviteState(i), expiresAt: inviteExpiry(i) })),
     } });
+  } catch (e) { next(e); }
+};
+
+const PAGE = 50;
+async function activityPage(ownerId: string, cursor: unknown, only: string[] | null) {
+  const filter: Record<string, unknown> = { ownerId };
+  const before = typeof cursor === 'string' ? new Date(cursor) : null;
+  if (before && !Number.isNaN(before.getTime())) filter.createdAt = { $lt: before };
+  // A member limited to some projects doesn't see what happened on the others.
+  if (only) filter.$or = [{ projectId: { $exists: false } }, { projectId: null }, { projectId: { $in: only } }];
+  const items = await TeamEvent.find(filter).sort({ createdAt: -1 }).limit(PAGE + 1).lean();
+  const page = items.slice(0, PAGE);
+  return { data: page, meta: { next: items.length > PAGE ? page[page.length - 1]!.createdAt : null } };
+}
+
+/** Team › Activity: who on the account did what, newest first, 50 at a time (?cursor= the last item's createdAt). */
+export const getTeamActivity: RequestHandler = async (req, res, next) => {
+  try {
+    clientOnly(req);
+    res.json(await activityPage(ownerOf(req), req.query.cursor, limitedProjects(req)));
+  } catch (e) { next(e); }
+};
+
+/** Staff: the same history for a client's account. A member's id shows the account they belong to. */
+export const getStaffClientActivity: RequestHandler = async (req, res, next) => {
+  try {
+    const id = z.string().min(1).max(100).parse(req.params.clerkUserId);
+    const owner = (await Membership.findOne({ memberId: id }).lean())?.ownerId ?? id;
+    res.json(await activityPage(owner, req.query.cursor, null));
   } catch (e) { next(e); }
 };
 
@@ -328,11 +435,12 @@ export const postStaffPeople: RequestHandler = async (req, res, next) => {
 export const getStaffQueues: RequestHandler = async (_req, res, next) => {
   try {
     const open: Record<string, unknown> = { $in: ['awaiting_info', 'scheduled', 'in_progress', 'awaiting_approval', 'blocked'] };
-    const [meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects] = await Promise.all([
+    const [meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts] = await Promise.all([
       Meeting.countDocuments({ status: 'requested' }), SupportRequest.countDocuments({ status: 'open' }),
       Invoice.countDocuments({ status: 'draft' }), Invoice.countDocuments({ status: 'issued' }),
       DeliveryItem.countDocuments({ status: open as never }), Project.countDocuments({ status: { $ne: 'launched' } }),
+      Invoice.countDocuments({ status: 'draft', retainerId: { $type: 'string' } }), // monthly drafts waiting to be issued
     ]);
-    res.json({ data: { meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects } });
+    res.json({ data: { meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts } });
   } catch (e) { next(e); }
 };

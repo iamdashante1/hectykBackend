@@ -2,6 +2,7 @@ import { portalLink } from '../lib/links.js';
 import { Invoice } from '../models/Invoice.js';
 import { day, money, notify } from '../services/notify.js';
 import { pushNotification } from '../services/push.js';
+import { emailTeam, pushToTeam } from '../services/teamNotify.js';
 import type { Job } from './runner.js';
 
 const DAY = 864e5;
@@ -21,18 +22,22 @@ export const invoiceReminders: Job = {
     ]);
     let sent = 0;
     for (const inv of soon) {
-      const r = await notify({
-        to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'due-soon', dedupeKey: `due-soon-${inv.id}`,
-        data: { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`) },
-      });
+      const data = { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`) };
+      const r = await notify({ to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'due-soon', dedupeKey: `due-soon-${inv.id}`, data });
+      // Members with invoice access get their own copy (each once, by their own dedupe key).
+      await emailTeam({ ownerId: inv.clerkUserId, template: 'due-soon', dedupeKey: `due-soon-${inv.id}`, data, billing: true, alreadySent: [inv.clientEmail] });
       if (r.status === 'accepted') sent++;
     }
     for (const inv of late) {
-      const r = await notify({
-        to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'overdue', dedupeKey: `overdue-${inv.id}`,
-        data: { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`) },
-      });
-      if (r.status === 'accepted') { sent++; await pushNotification(inv.clerkUserId, { title: `Invoice ${inv.number} is past due`, url: `/portal/invoices/${inv.id}` }, 'invoices'); }
+      const data = { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`) };
+      const r = await notify({ to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'overdue', dedupeKey: `overdue-${inv.id}`, data });
+      await emailTeam({ ownerId: inv.clerkUserId, template: 'overdue', dedupeKey: `overdue-${inv.id}`, data, billing: true, alreadySent: [inv.clientEmail] });
+      if (r.status === 'accepted') {
+        sent++;
+        const note = { title: `Invoice ${inv.number} is past due`, url: `/portal/invoices/${inv.id}` };
+        await pushNotification(inv.clerkUserId, note, 'invoices');
+        await pushToTeam(inv.clerkUserId, note, 'invoices', { billing: true });
+      }
     }
     return soon.length + late.length ? `checked ${soon.length} due soon, ${late.length} overdue; sent ${sent}` : '';
   },

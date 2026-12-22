@@ -324,10 +324,17 @@ export const patchContractsById: RequestHandler = async (req, res, next) => {
     const b = z.object({ title: z.string().trim().min(1).max(200).optional(), projectId: z.string().max(40).optional(), fileId: z.string().max(40).optional(), status: z.enum(CONTRACT_STATUSES).optional() }).parse(req.body);
     const c = await Contract.findById(idParam(req));
     if (!c) throw notFound('Contract');
+    // Once it has gone to the client, the document and title are fixed: void it and draft a new one to change them.
+    if (c.status !== 'draft' && ((b.fileId !== undefined && b.fileId !== c.fileId) || (b.title && b.title !== c.title)))
+      throw new HttpError(409, 'contract_locked', `A ${c.status} contract can’t be edited. Void it and draft a new one.`);
     if (b.status && b.status !== c.status) {
       if (!NEXT_CONTRACT[c.status].includes(b.status)) throw new HttpError(409, 'invalid_state', `A ${c.status} contract cannot become ${b.status}`);
+      // Marking signed by hand is for paper contracts, and only an admin may record it.
+      if (b.status === 'signed' && req.principal!.role !== 'admin') throw new HttpError(403, 'forbidden', 'Only an admin can mark a contract signed');
       if (b.status === 'sent') c.sentAt = new Date();
       if (b.status === 'signed') c.signedAt = new Date();
+      // Leaving "sent" any other way than signing online kills the signing link.
+      if (c.status === 'sent') { c.signTokenHash = undefined; c.signTokenExpiresAt = undefined; }
       c.status = b.status;
     }
     if (b.title) c.title = b.title;

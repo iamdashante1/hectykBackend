@@ -8,6 +8,8 @@ import { getUserEmail } from '../services/identity.js';
 import { day, notify } from '../services/notify.js';
 import { audit } from '../lib/audit.js';
 import { notifyStaff, pushNotification, STAFF_INBOX } from '../services/push.js';
+import { emailTeam, pushToTeam } from '../services/teamNotify.js';
+import { teamEvent } from '../services/teamEvents.js';
 
 /** Handlers for routes/desk.ts (wiring, paths and middleware live there). */
 /** Whose notifications a person sees: their own, plus the shared team inbox for staff. */
@@ -20,6 +22,7 @@ export const postSupport: RequestHandler = async (req, res, next) => {
     const email = await getUserEmail(req.principal!.clerkUserId);
     if (!email) throw new HttpError(503, 'identity_unavailable', 'We could not confirm your email address. Please try again shortly.');
     const t = await SupportRequest.create({ ref: formatRef('SUP', await nextSeq('support')), clerkUserId: userId, email, subject: b.subject, message: b.message });
+    await teamEvent(req, userId, { kind: 'support', summary: `Opened support request ${t.ref}: ${t.subject}`, url: '/portal/support' });
     await notify({ to: email, template: 'support-in', data: { ticket_ref: t.ref, issue_summary: t.subject }, dedupeKey: `support-in-${t.id}` });
     await notifyStaff({ title: `Support request ${t.ref}`, body: t.subject, url: '/(app)/support' });
     res.status(201).json({ data: t });
@@ -78,6 +81,7 @@ export const postMeetings: RequestHandler = async (req, res, next) => {
     const email = await getUserEmail(req.principal!.clerkUserId);
     if (!email) throw new HttpError(503, 'identity_unavailable', 'We could not confirm your email address. Please try again shortly.');
     const m = await Meeting.create({ clerkUserId: ownerOf(req), email, ...b });
+    await teamEvent(req, ownerOf(req), { kind: 'meeting', summary: `Asked for a meeting: ${m.title}`, url: '/portal/meetings' });
     await notifyStaff({ title: 'New meeting request', body: m.title, url: '/(app)/meetings' });
     res.status(201).json({ data: m });
   } catch (e) { next(e); }
@@ -101,11 +105,11 @@ export const postMeetingsSchedule: RequestHandler = async (req, res, next) => {
     }).parse(req.body);
     const m = await Meeting.create({ clerkUserId: b.clientId, email: b.email, title: b.title, kind: b.kind, note: b.note, status: 'confirmed', startsAt: b.startsAt, durationMinutes: b.durationMinutes, timezone: b.timezone });
     await audit(req, 'meeting.schedule', m.id, `Meeting "${m.title}" booked`);
-    await notify({
-      to: m.email, recipientId: m.clerkUserId, template: 'meeting-confirm',
-      data: { meeting_title: m.title, meeting_date: new Intl.DateTimeFormat('en', { dateStyle: 'full', timeZone: b.timezone }).format(b.startsAt), meeting_time: new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: b.timezone }).format(b.startsAt), timezone: b.timezone, duration: `${b.durationMinutes} minutes` },
-      dedupeKey: `meeting-confirm-${m.id}-${b.startsAt.getTime()}`,
-    });
+    const data = { meeting_title: m.title, meeting_date: new Intl.DateTimeFormat('en', { dateStyle: 'full', timeZone: b.timezone }).format(b.startsAt), meeting_time: new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: b.timezone }).format(b.startsAt), timezone: b.timezone, duration: `${b.durationMinutes} minutes` };
+    const key = `meeting-confirm-${m.id}-${b.startsAt.getTime()}`;
+    await notify({ to: m.email, recipientId: m.clerkUserId, template: 'meeting-confirm', data, dedupeKey: key });
+    await emailTeam({ ownerId: m.clerkUserId, template: 'meeting-confirm', data, dedupeKey: key, alreadySent: [m.email] });
+    await pushToTeam(m.clerkUserId, { title: `Meeting booked: ${m.title}`, url: '/portal/meetings' }, 'meetings');
     res.status(201).json({ data: m });
   } catch (e) { next(e); }
 };
@@ -115,14 +119,16 @@ export const postMeetingsByIdConfirm: RequestHandler = async (req, res, next) =>
     const b = z.object({ startsAt: z.coerce.date().refine((d) => d.getTime() > Date.now(), 'Must be in the future'), durationMinutes: z.number().int().min(15).max(480), timezone: z.string().min(2).max(60) }).parse(req.body);
     const m = await Meeting.findOneAndUpdate({ _id: idParam(req), status: { $ne: 'cancelled' } }, { status: 'confirmed', ...b }, { returnDocument: 'after' });
     if (!m) throw notFound('Meeting');
-    await pushNotification(m.clerkUserId, { title: `Meeting confirmed: ${m.title}`, url: '/portal/meetings' }, 'meetings');
+    const note = { title: `Meeting confirmed: ${m.title}`, url: '/portal/meetings' };
+    await pushNotification(m.clerkUserId, note, 'meetings');
+    await pushToTeam(m.clerkUserId, note, 'meetings');
     await audit(req, 'meeting.confirm', m.id, `Meeting "${m.title}" confirmed`);
     const time = new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: b.timezone }).format(b.startsAt);
-    await notify({
-      to: m.email, recipientId: m.clerkUserId, template: 'meeting-confirm',
-      data: { meeting_title: m.title, meeting_date: new Intl.DateTimeFormat('en', { dateStyle: 'full', timeZone: b.timezone }).format(b.startsAt), meeting_time: time, timezone: b.timezone, duration: `${b.durationMinutes} minutes` },
-      dedupeKey: `meeting-confirm-${m.id}-${b.startsAt.getTime()}`,
-    });
+    const data = { meeting_title: m.title, meeting_date: new Intl.DateTimeFormat('en', { dateStyle: 'full', timeZone: b.timezone }).format(b.startsAt), meeting_time: time, timezone: b.timezone, duration: `${b.durationMinutes} minutes` };
+    const key = `meeting-confirm-${m.id}-${b.startsAt.getTime()}`;
+    await notify({ to: m.email, recipientId: m.clerkUserId, template: 'meeting-confirm', data, dedupeKey: key });
+    // The rest of the account (the owner too, when a member booked it) gets the same confirmation.
+    await emailTeam({ ownerId: m.clerkUserId, template: 'meeting-confirm', data, dedupeKey: key, alreadySent: [m.email], includeOwner: true });
     res.json({ data: m });
   } catch (e) { next(e); }
 };
@@ -134,7 +140,12 @@ export const postMeetingsByIdCancel: RequestHandler = async (req, res, next) => 
     const m = await Meeting.findOneAndUpdate(filter, { status: 'cancelled' }, { returnDocument: 'after' });
     if (!m) throw notFound('Meeting');
     if (isStaff(req)) await audit(req, 'meeting.cancel', m.id, `Meeting "${m.title}" cancelled`);
-    if (m.startsAt) await notify({ to: m.email, recipientId: m.clerkUserId, template: 'meeting-cancel', data: { meeting_title: m.title, meeting_date: day(m.startsAt) }, dedupeKey: `meeting-cancel-${m.id}` });
+    else await teamEvent(req, m.clerkUserId, { kind: 'meeting_cancel', summary: `Cancelled the meeting: ${m.title}`, url: '/portal/meetings' });
+    if (m.startsAt) {
+      const data = { meeting_title: m.title, meeting_date: day(m.startsAt) };
+      await notify({ to: m.email, recipientId: m.clerkUserId, template: 'meeting-cancel', data, dedupeKey: `meeting-cancel-${m.id}` });
+      await emailTeam({ ownerId: m.clerkUserId, template: 'meeting-cancel', data, dedupeKey: `meeting-cancel-${m.id}`, alreadySent: [m.email], includeOwner: true });
+    }
     res.json({ data: m });
   } catch (e) { next(e); }
 };

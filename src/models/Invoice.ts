@@ -19,11 +19,15 @@ const invoiceSchema = new Schema(
     issuedAt: Date,
     dueDate: Date,
     paidAt: Date,
+    // Drafted by the retainer job (models/Retainer.ts): which retainer and month. One invoice per retainer per month.
+    retainerId: String,
+    period: String,
   },
   { timestamps: true },
 );
 
 invoiceSchema.index({ clerkUserId: 1, createdAt: -1 }); // a client's invoices
+invoiceSchema.index({ retainerId: 1, period: 1 }, { unique: true, partialFilterExpression: { retainerId: { $type: 'string' } } });
 invoiceSchema.index({ status: 1, dueDate: 1 }); // reminders (jobs/invoiceReminders.ts)
 export const Invoice = model('Invoice', invoiceSchema);
 

@@ -21,6 +21,8 @@ const { acquire, release, runOnce } = await import('./runner.js');
 const { invoiceReminders } = await import('./invoiceReminders.js');
 const { meetingReminders } = await import('./meetingReminders.js');
 const { noteReminders } = await import('./noteReminders.js');
+const { retainerInvoices } = await import('./retainerInvoices.js');
+const { Retainer, nextRun } = await import('../models/Retainer.js');
 const { EmailLog } = await import('../models/EmailLog.js');
 const { Invoice } = await import('../models/Invoice.js');
 const { Meeting, Notification } = await import('../models/Desk.js');
@@ -107,3 +109,62 @@ describe('note reminders', () => {
   });
 });
 
+
+describe('retainer invoices', () => {
+  const retainer = (o: Record<string, unknown> = {}) => Retainer.create({
+    clientId: 'user_a', clientName: 'Alice', clientEmail: 'alice@example.com', title: 'Care', dayOfMonth: 5,
+    lines: [{ description: 'Care plan', quantity: 1, unitAmount: 250_000 }, { description: 'Hosting', quantity: 1, unitAmount: 40_000 }],
+    status: 'active', nextRunAt: new Date('2027-01-05T14:00:00Z'), ...o,
+  });
+
+  it('nextRun: the day this month if still ahead, otherwise next month; never a month already billed', () => {
+    expect(nextRun(5, new Date('2027-01-03T00:00:00Z')).toISOString()).toBe('2027-01-05T14:00:00.000Z');
+    expect(nextRun(5, new Date('2027-01-06T00:00:00Z')).toISOString()).toBe('2027-02-05T14:00:00.000Z');
+    expect(nextRun(28, new Date('2027-01-30T00:00:00Z')).toISOString()).toBe('2027-02-28T14:00:00.000Z'); // February has a 28th
+    expect(nextRun(28, new Date('2027-12-29T00:00:00Z')).toISOString()).toBe('2028-01-28T14:00:00.000Z'); // year rollover
+    expect(nextRun(10, new Date('2027-01-03T00:00:00Z'), '2027-01').toISOString()).toBe('2027-02-10T14:00:00.000Z');
+  });
+
+  it('drafts one invoice when due, moves to next month, and tells staff', async () => {
+    const r = await retainer();
+    expect(await retainerInvoices.run(new Date('2027-01-05T13:00:00Z'))).toBe(''); // not yet
+    expect(await retainerInvoices.run(new Date('2027-01-05T15:00:00Z'))).toBe('drafted 1');
+    const inv = await Invoice.findOne({ retainerId: r.id }).lean();
+    expect(inv?.status).toBe('draft');
+    expect(inv?.period).toBe('2027-01');
+    expect(inv?.total).toBe(290_000);
+    expect(inv?.lineItems[0]?.description).toBe('Care plan (January 2027)');
+    expect(inv?.dueDate?.toISOString()).toBe('2027-01-19T14:00:00.000Z');
+    const after = await Retainer.findById(r._id).lean();
+    expect(after?.nextRunAt?.toISOString()).toBe('2027-02-05T14:00:00.000Z');
+    expect(after?.lastPeriod).toBe('2027-01');
+    expect(await Notification.countDocuments({ clerkUserId: 'staff', title: 'A retainer invoice is ready' })).toBe(1);
+    expect(await sent('invoice')).toHaveLength(0); // drafts only: the client hears nothing
+  });
+
+  it('is idempotent: a re-run, or a crash after drafting, never makes a second invoice for the month', async () => {
+    const r = await retainer();
+    await retainerInvoices.run(new Date('2027-01-05T15:00:00Z'));
+    await retainerInvoices.run(new Date('2027-01-05T15:30:00Z'));
+    // Crash simulation: invoice exists but the retainer was not advanced.
+    await Retainer.updateOne({ _id: r._id }, { $set: { nextRunAt: new Date('2027-01-05T14:00:00Z') } });
+    expect(await retainerInvoices.run(new Date('2027-01-05T16:00:00Z'))).toBe('');
+    expect(await Invoice.countDocuments({ retainerId: r.id })).toBe(1);
+    expect((await Retainer.findById(r._id).lean())?.nextRunAt?.toISOString()).toBe('2027-02-05T14:00:00.000Z');
+  });
+
+  it('skips paused and ended retainers', async () => {
+    await retainer({ status: 'paused' });
+    await retainer({ status: 'ended' });
+    expect(await retainerInvoices.run(new Date('2027-03-01T00:00:00Z'))).toBe('');
+    expect(await Invoice.countDocuments({})).toBe(0);
+  });
+
+  it('catches up missed months one per run, in order', async () => {
+    const r = await retainer();
+    const now = new Date('2027-03-10T00:00:00Z');
+    await retainerInvoices.run(now); await retainerInvoices.run(now); await retainerInvoices.run(now);
+    expect((await Invoice.find({ retainerId: r.id }).sort({ period: 1 }).lean()).map((i) => i.period)).toEqual(['2027-01', '2027-02', '2027-03']);
+    expect(await retainerInvoices.run(now)).toBe('');
+  });
+});

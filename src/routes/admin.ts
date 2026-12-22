@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/admin.js';
 import * as staff from '../controllers/staff.js';
+import * as signing from '../controllers/signing.js';
+import * as retainers from '../controllers/retainers.js';
 
 const staffOnly = [requireAuth, requireRole('admin', 'team')];
 
@@ -33,6 +35,13 @@ adminRouter.get('/contracts', c.getContracts);
 adminRouter.get('/contracts/:id', c.getContractsById);
 adminRouter.post('/contracts', c.postContracts);
 adminRouter.patch('/contracts/:id', c.patchContractsById);
+adminRouter.post('/contracts/:id/send', signing.postContractSend);
+adminRouter.post('/contracts/:id/resend', signing.postContractResend);
+// Monthly billing (controllers/retainers.ts; invoices drafted by jobs/retainerInvoices.ts).
+adminRouter.get('/retainers', retainers.getRetainers);
+adminRouter.get('/retainers/:id', retainers.getRetainerById);
+adminRouter.post('/retainers', retainers.postRetainer);
+adminRouter.patch('/retainers/:id', retainers.patchRetainer);
 adminRouter.get('/newsletter', c.getNewsletter);
 adminRouter.post('/newsletter/test', c.postNewsletterTest);
 adminRouter.post('/newsletter/send', c.postNewsletterSend);

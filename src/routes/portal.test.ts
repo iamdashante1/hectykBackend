@@ -97,7 +97,11 @@ describe('quotes', () => {
     const ok = await convert();
     expect(ok.status).toBe(201);
     expect(ok.body.data.deliveryItems).toBe(3);
-    expect(ok.body.data.recurringNotInvoiced).toEqual(['multilingual-upkeep']);
+    // The monthly add-on becomes a paused retainer instead of an invoice line.
+    const ret = await request(app).get(`/api/staff/retainers/${ok.body.data.retainerId}`).set(staff);
+    expect(ret.body.data.status).toBe('paused');
+    expect(ret.body.data.clientId).toBe('user_alice');
+    expect(ret.body.data.lines.map((l: { description: string }) => l.description)).toEqual(['Multilingual upkeep']);
     expect((await convert()).status).toBe(409); // never twice
     // Invoices hold minor units: 55,000 + 3,000 + 5,000 JMD = 6,300,000. Recurring is not invoiced.
     await request(app).post(`/api/invoices/${ok.body.data.invoiceId}/issue`).set(staff);
@@ -549,7 +553,7 @@ describe('team roles, ownership and staff view', () => {
     expect((await request(app).patch('/api/team/members/user_books').set({ 'x-test-user': 'user_books', 'x-test-owner': 'user_boss' }).send({ invoices: true })).status).toBe(403);
     expect((await request(app).patch('/api/team/members/user_books').set(boss).send({ invoices: 'yes' })).status).toBe(422);
     const r = await request(app).patch('/api/team/members/user_books').set(boss).send({ invoices: true });
-    expect(r.body.data).toEqual({ memberId: 'user_books', canBill: true });
+    expect(r.body.data).toMatchObject({ memberId: 'user_books', canBill: true });
     expect((await request(app).get('/api/team').set(boss)).body.data.members[0].canBill).toBe(true);
     expect((await request(app).get('/api/invoices').set({ 'x-test-user': 'user_books', 'x-test-owner': 'user_boss', 'x-test-bill': '1' })).status).toBe(200);
     expect((await request(app).patch('/api/team/members/user_nobody').set(boss).send({ invoices: true })).status).toBe(404);

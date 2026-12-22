@@ -1,0 +1,193 @@
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import mongoose from 'mongoose';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+// Same stand-in for Clerk as the other route tests: the principal comes from headers, read only via requireAuth.
+vi.mock('../middleware/auth.js', async () => {
+  const { unauthorized, forbidden } = await import('../lib/errors.js');
+  return {
+    clerkConfigured: true,
+    authenticate: (_q: unknown, _s: unknown, next: () => void) => next(),
+    optionalAuth: (_q: unknown, _s: unknown, next: () => void) => next(),
+    requireAuth: (req: any, _s: unknown, next: (e?: unknown) => void) => {
+      const id = req.header('x-test-user');
+      if (!id) return next(unauthorized());
+      req.principal = { clerkUserId: id, role: req.header('x-test-role') ?? 'client' };
+      next();
+    },
+    ownerOrStaff: (_q: unknown, _s: unknown, next: () => void) => next(),
+    requireRole: (...roles: string[]) => (req: any, _s: unknown, next: (e?: unknown) => void) =>
+      roles.includes(req.principal?.role) ? next() : next(forbidden()),
+  };
+});
+vi.mock('@clerk/express', async (orig) => ({ ...(await orig<object>()), getAuth: (req: any) => ({ userId: req.header('x-test-user') ?? null }) }));
+vi.mock('../services/identity.js', () => ({
+  setOnboarded: async () => {}, isOnboarded: async () => false, getUserEmail: async () => 'alice@example.com',
+  describeUsers: async () => ({}), searchUsers: async () => [], inviteUser: async () => 'sent',
+}));
+
+let mongod: MongoMemoryServer;
+let app: import('express').Express;
+let Quote: typeof import('../models/Quote.js').Quote;
+
+beforeAll(async () => {
+  mongod = await MongoMemoryServer.create();
+  process.env.MONGODB_URI = mongod.getUri();
+  Object.assign(process.env, { PORTAL_ENABLED: 'false', API_PUBLIC_URL: 'https://api.example.com', PAY_LINK_SECRET: 'test-pay-link-secret-0123456789' });
+  await mongoose.connect(mongod.getUri());
+  app = (await import('../app.js')).createApp();
+  ({ Quote } = await import('../models/Quote.js'));
+}, 120_000);
+afterAll(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+const staff = { 'x-test-user': 'staff_1', 'x-test-role': 'admin' };
+const alice = { 'x-test-user': 'user_alice' };
+const base = {
+  title: 'Coastline Retreats website', clientId: 'user_alice', contact: { name: 'Alice Ames', email: 'alice@example.com' },
+  tierId: 'starter', items: [{ id: 'page', qty: 2 }], customLines: [{ name: 'Booking engine integration', unitPrice: 20000, qty: 1 }],
+};
+const create = (extra: object = {}) => request(app).post('/api/quotes/staff').set(staff).send({ ...base, ...extra });
+const send = (id: string) => request(app).post(`/api/quotes/${id}/send`).set(staff);
+const pathOf = (url: string) => new URL(url).pathname;
+const accept = (path: string, form: Record<string, string> = { typedName: 'Alice Ames', agree: 'yes' }) => request(app).post(path).type('form').send(form);
+
+describe('proposal builder', () => {
+  it('is staff only', async () => {
+    expect((await request(app).post('/api/quotes/staff').set(alice).send(base)).status).toBe(403);
+    expect((await request(app).post('/api/quotes/staff').send(base)).status).toBe(401);
+  });
+
+  it('prices on the server: catalogue lines, custom lines and a discount', async () => {
+    const r = await create({ discount: 5000, customLines: [...base.customLines, { name: 'Hosting', unitPrice: 4000, qty: 1, billing: 'monthly' }] });
+    expect(r.status).toBe(201);
+    const q = r.body.data;
+    // starter 30,000 + 2 pages × 1,500 + custom 20,000 − 5,000
+    expect(q.oneTimeTotal).toBe(48000);
+    expect(q.monthlyTotal).toBe(4000);
+    expect(q.versions).toHaveLength(1);
+    expect(q.versions[0].sentAt).toBeUndefined();
+    expect(q.lines.map((l: { kind: string }) => l.kind)).toEqual(['tier', 'addon', 'custom', 'custom']);
+    expect(q.viewTokenHash).toBeUndefined();
+  });
+
+  it('refuses bad selections and a discount above the total', async () => {
+    expect((await create({ items: [{ id: 'nope', qty: 1 }] })).status).toBe(422);
+    const big = await create({ discount: 10_000_000 });
+    expect(big.status).toBe(422); expect(big.body.error.code).toBe('discount_too_large');
+  });
+
+  it('edits a draft, freezes it on send, and makes the next version for changes', async () => {
+    const id = (await create()).body.data._id;
+    const edit = await request(app).patch(`/api/quotes/${id}/versions/1`).set(staff).send({ discount: 1000, notes: 'Includes two rounds of revisions.' });
+    expect(edit.status).toBe(200);
+    expect(edit.body.data.oneTimeTotal).toBe(52000);
+    expect((await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({})).body.error.code).toBe('draft_exists');
+
+    const s = await send(id);
+    expect(s.status).toBe(200);
+    expect(s.body.data.quote.status).toBe('proposed');
+    expect(s.body.data.viewUrl).toMatch(/^https:\/\/api\.example\.com\/api\/proposal\/[A-Za-z0-9_-]{43}$/);
+    expect((await request(app).patch(`/api/quotes/${id}/versions/1`).set(staff).send({ discount: 0 })).body.error.code).toBe('version_sent');
+    expect((await send(id)).body.error.code).toBe('version_sent');
+
+    const v2 = await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({ customLines: [] });
+    expect(v2.status).toBe(201);
+    expect(v2.body.data.currentVersion).toBe(2);
+    expect(v2.body.data.oneTimeTotal).toBe(32000); // 30,000 + 3,000 − 1,000
+    expect(v2.body.data.versions[0].oneTimeTotal).toBe(52000); // v1 untouched
+    expect(v2.body.data.versions[0].notes).toBe('Includes two rounds of revisions.');
+  });
+
+  it('the client reviews and accepts the sent version; the link then shows it accepted', async () => {
+    const id = (await create()).body.data._id;
+    const path = pathOf((await send(id)).body.data.viewUrl);
+    const page = await request(app).get(path);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('Coastline Retreats website');
+    expect(page.text).toContain('$53,000');
+    // Staff start a v2 draft after sending: the client still sees and accepts v1.
+    await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({ discount: 3000 });
+    expect((await accept(path, { typedName: 'Alice Ames' })).status).toBe(422);
+    const r = await accept(path);
+    expect(r.status).toBe(200);
+    expect(r.text).toContain('Accepted. Thank you.');
+    const q = (await Quote.findById(id))!;
+    expect(q.status).toBe('accepted');
+    expect(q.acceptedVersion).toBe(1);
+    expect(q.currentVersion).toBe(1);
+    expect(q.oneTimeTotal).toBe(53000);
+    expect(q.acceptance?.name).toBe('Alice Ames');
+    expect((await accept(path)).text).toContain('Already accepted');
+    const trail = (await request(app).get(`/api/staff/audit?entityId=${id}`).set(staff)).body.data as { action: string; actorId: string }[];
+    expect(trail.find((a) => a.action === 'quote.accept')?.actorId).toBe('client:alice@example.com');
+  });
+
+  it('a new send replaces the link', async () => {
+    const id = (await create()).body.data._id;
+    const first = pathOf((await send(id)).body.data.viewUrl);
+    await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({ discount: 2000 });
+    const second = pathOf((await send(id)).body.data.viewUrl);
+    expect((await request(app).get(first)).status).toBe(404);
+    const page = await request(app).get(second);
+    expect(page.text).toContain('version 2');
+  });
+
+  it('refuses an expired proposal', async () => {
+    const id = (await create({ validUntil: new Date(Date.now() + 86_400_000).toISOString() })).body.data._id;
+    const path = pathOf((await send(id)).body.data.viewUrl);
+    await Quote.updateOne({ _id: id }, { $set: { 'versions.0.validUntil': new Date(Date.now() - 1000) } });
+    expect((await request(app).get(path)).text).toContain('was valid until');
+    expect((await accept(path)).status).toBe(409);
+  });
+
+  it('PDF: staff get a 5-minute link; the client gets it from their page; tampering fails', async () => {
+    const id = (await create()).body.data._id;
+    const link = await request(app).get(`/api/quotes/${id}/versions/1/pdf-link`).set(staff);
+    expect(link.status).toBe(200);
+    const u = new URL(link.body.data.url);
+    const pdf = await request(app).get(`${u.pathname}${u.search}`).buffer(true);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect(pdf.body.subarray(0, 5).toString()).toBe('%PDF-');
+    expect((await request(app).get(`${u.pathname}${u.search.replace(/sig=[^&]+/, 'sig=forged')}`)).status).toBe(404);
+    expect((await request(app).get(`/api/quotes/${id}/versions/1/pdf-link`).set(alice)).status).toBe(403);
+    const path = pathOf((await send(id)).body.data.viewUrl);
+    const client = await request(app).get(`${path}/pdf`).buffer(true);
+    expect(client.headers['content-type']).toBe('application/pdf');
+  });
+
+  it('converts the accepted version: custom lines and the discount reach the invoice', async () => {
+    const id = (await create({ discount: 31000 })).body.data._id; // more than the tier line: spills onto the next line
+    const path = pathOf((await send(id)).body.data.viewUrl);
+    await accept(path);
+    const r = await request(app).post(`/api/quotes/${id}/convert`).set(staff).send({ projectName: 'Coastline site' });
+    expect(r.status).toBe(201);
+    const inv = (await request(app).get(`/api/invoices/${r.body.data.invoiceId}`).set(staff)).body.data;
+    expect(inv.total).toBe(22000 * 100); // 30,000 + 3,000 + 20,000 − 31,000
+    expect(inv.clerkUserId).toBe('user_alice');
+    expect(inv.lineItems.map((l: { description: string }) => l.description)).toEqual(['Additional page × 2 (less $1,000 discount)', 'Booking engine integration']);
+  });
+
+  it('marking accepted by hand records the version that was sent', async () => {
+    const id = (await create()).body.data._id;
+    await send(id);
+    await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({ discount: 1000 });
+    const r = await request(app).patch(`/api/quotes/${id}/status`).set(staff).send({ status: 'accepted' });
+    expect(r.status).toBe(200);
+    expect(r.body.data.acceptedVersion).toBe(1);
+    expect(r.body.data.oneTimeTotal).toBe(53000);
+  });
+
+  it('old quotes without versions work: version 1 is their own lines', async () => {
+    const made = await request(app).post('/api/quotes').send({ tierId: 'starter', items: [{ id: 'page', qty: 1 }], name: 'Bob', email: 'bob@example.com', consent: true });
+    const id = made.body.data.id;
+    expect((await request(app).get(`/api/quotes/${id}/versions/1/pdf-link`).set(staff)).status).toBe(200);
+    const s = await send(id);
+    expect(s.status).toBe(200);
+    expect(s.body.data.quote.versions).toHaveLength(1);
+    const v2 = await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({ discount: 500 });
+    expect(v2.body.data.versions[1].items).toEqual([{ id: 'page', qty: 1 }]);
+    expect(v2.body.data.oneTimeTotal).toBe(31000);
+  });
+});

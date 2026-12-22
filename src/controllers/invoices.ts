@@ -7,6 +7,7 @@ import { formatRef, nextSeq } from '../models/Counter.js';
 import { audit } from '../lib/audit.js';
 import { portalLink } from '../lib/links.js';
 import { pushNotification } from '../services/push.js';
+import { emailTeam, pushToTeam } from '../services/teamNotify.js';
 import { day, money, notify } from '../services/notify.js';
 import { createSchema } from '../schemas/invoices.js';
 
@@ -79,7 +80,13 @@ export const postByIdIssue: RequestHandler = async (req, res, next) => {
       },
       dedupeKey: `invoice-${inv.id}`,
     });
-    await pushNotification(inv.clerkUserId, { title: `Invoice ${inv.number} issued`, url: `/portal/invoices/${inv.id}` });
+    await emailTeam({ ownerId: inv.clerkUserId, template: 'invoice', billing: true, alreadySent: [inv.clientEmail], dedupeKey: `invoice-${inv.id}`, data: {
+      invoice_number: inv.number, issue_date: day(inv.issuedAt), due_date: day(inv.dueDate), invoice_total: money(inv.total, inv.currency),
+      currency: inv.currency, balance: money(inv.total, inv.currency), invoice_url: portalLink(`/invoices/${inv.id}`),
+    } });
+    const issued = { title: `Invoice ${inv.number} issued`, url: `/portal/invoices/${inv.id}` };
+    await pushNotification(inv.clerkUserId, issued);
+    await pushToTeam(inv.clerkUserId, issued, undefined, { billing: true });
     await audit(req, 'invoice.issue', inv.id, `${inv.number} issued to ${inv.clientName}`);
     res.json({ data: inv });
   } catch (e) { next(e); }
@@ -93,7 +100,11 @@ export const postByIdVoid: RequestHandler = async (req, res, next) => {
     if (inv.status !== 'draft' && inv.status !== 'issued') throw new HttpError(409, 'invalid_state', `A ${inv.status} invoice cannot be voided`);
     inv.status = 'void';
     await inv.save();
-    if (inv.issuedAt) await pushNotification(inv.clerkUserId, { title: `Invoice ${inv.number} was cancelled`, url: `/portal/invoices/${inv.id}` });
+    if (inv.issuedAt) {
+      const note = { title: `Invoice ${inv.number} was cancelled`, url: `/portal/invoices/${inv.id}` };
+      await pushNotification(inv.clerkUserId, note);
+      await pushToTeam(inv.clerkUserId, note, undefined, { billing: true });
+    }
     await audit(req, 'invoice.void', inv.id, `${inv.number} voided`);
     res.json({ data: inv });
   } catch (e) { next(e); }
@@ -114,12 +125,12 @@ export const postByIdMarkPaid: RequestHandler = async (req, res, next) => {
       inv.status = 'paid';
       inv.paidAt = new Date();
       await inv.save();
-      await notify({
-        to: inv.clientEmail, template: 'paid',
-        data: { paid_amount: money(inv.total, inv.currency), currency: inv.currency, payment_date: day(new Date()), invoice_number: inv.number },
-        dedupeKey: `paid-manual-${inv.id}`,
-      });
-      await pushNotification(inv.clerkUserId, { title: `Payment received for ${inv.number}`, url: `/portal/invoices/${inv.id}` });
+      const paid = { paid_amount: money(inv.total, inv.currency), currency: inv.currency, payment_date: day(new Date()), invoice_number: inv.number };
+      await notify({ to: inv.clientEmail, template: 'paid', data: paid, dedupeKey: `paid-manual-${inv.id}` });
+      await emailTeam({ ownerId: inv.clerkUserId, template: 'paid', data: paid, dedupeKey: `paid-manual-${inv.id}`, billing: true, alreadySent: [inv.clientEmail] });
+      const note = { title: `Payment received for ${inv.number}`, url: `/portal/invoices/${inv.id}` };
+      await pushNotification(inv.clerkUserId, note);
+      await pushToTeam(inv.clerkUserId, note, undefined, { billing: true });
       await audit(req, 'invoice.paid', inv.id, `${inv.number} marked paid (manual payment)`);
     }
     res.json({ data: inv });
@@ -136,11 +147,9 @@ export const postByIdRefund: RequestHandler = async (req, res, next) => {
     if (payment) { payment.status = 'refunded'; payment.refundedAmount = payment.amount; await payment.save(); }
     inv.status = 'refunded';
     await inv.save();
-    await notify({
-      to: inv.clientEmail, template: 'refund',
-      data: { refund_amount: money(inv.total, inv.currency), currency: inv.currency, payment_ref: inv.number, event_date: day(new Date()) },
-      dedupeKey: `refund-${inv.id}`,
-    });
+    const refund = { refund_amount: money(inv.total, inv.currency), currency: inv.currency, payment_ref: inv.number, event_date: day(new Date()) };
+    await notify({ to: inv.clientEmail, template: 'refund', data: refund, dedupeKey: `refund-${inv.id}` });
+    await emailTeam({ ownerId: inv.clerkUserId, template: 'refund', data: refund, dedupeKey: `refund-${inv.id}`, billing: true, alreadySent: [inv.clientEmail] });
     await audit(req, 'invoice.refund', inv.id, `${inv.number} refunded`);
     res.json({ data: inv });
   } catch (e) { next(e); }

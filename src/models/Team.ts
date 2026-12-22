@@ -8,6 +8,9 @@ const membershipSchema = new Schema(
     memberId: { type: String, required: true, unique: true }, // a person can belong to one account at a time
     email: { type: String, required: true, lowercase: true, trim: true },
     canBill: { type: Boolean, default: false }, // may see and pay the account's invoices
+    role: { type: String, enum: ['member', 'admin'], default: 'member' }, // an admin may invite and remove plain members
+    allProjects: { type: Boolean, default: true }, // false: only the projects in projectIds (and files they uploaded)
+    projectIds: { type: [String], default: [] },
   },
   { timestamps: true },
 );
@@ -43,3 +46,27 @@ export const inviteExpiry = (i: { expiresAt?: Date | null; createdAt?: Date | nu
 export type InviteState = 'pending' | 'expired' | 'declined' | 'blocked';
 export const inviteState = (i: { status?: string | null; expiresAt?: Date | null; createdAt?: Date | null }, now = new Date()): InviteState =>
   i.status === 'declined' || i.status === 'blocked' ? i.status : inviteExpiry(i) < now ? 'expired' : 'pending';
+
+/**
+ * Who on a client's team did what: joins, leaves, access changes, uploads, meetings, support requests, project requests.
+ * Shown on the portal's Team › Activity tab and to staff. Kept for a year.
+ */
+export const TEAM_EVENT_KINDS = [
+  'invite', 'invite_cancel', 'join', 'decline', 'remove', 'leave', 'access', 'transfer',
+  'file', 'meeting', 'meeting_cancel', 'support', 'project_request', 'onboarding',
+] as const;
+const teamEventSchema = new Schema(
+  {
+    ownerId: { type: String, required: true },
+    actorId: String,
+    actorLabel: { type: String, maxlength: 200 }, // name or email when it happened
+    kind: { type: String, enum: TEAM_EVENT_KINDS, required: true },
+    summary: { type: String, required: true, maxlength: 300 },
+    projectId: String,
+    url: { type: String, maxlength: 300 }, // a portal path, e.g. /portal/files
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
+teamEventSchema.index({ ownerId: 1, createdAt: -1 });
+teamEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 365 * 86_400 });
+export const TeamEvent = model('TeamEvent', teamEventSchema);

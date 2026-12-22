@@ -56,7 +56,8 @@ const expenseSchema = new Schema(
 );
 export const Expense = model('Expense', expenseSchema);
 
-// ---- contracts: tracked by hand (no e-signature service); the PDF is a FileAsset ----
+// ---- contracts: the PDF is a FileAsset. Signed either on paper (an admin marks it signed) or by the client through a
+// single-use link (services/signing.ts): they type their name, and we keep who, when, from where, and the PDF's sha256. ----
 export const CONTRACT_STATUSES = ['draft', 'sent', 'signed', 'void'] as const;
 const contractSchema = new Schema(
   {
@@ -67,9 +68,24 @@ const contractSchema = new Schema(
     status: { type: String, enum: CONTRACT_STATUSES, default: 'draft', index: true },
     sentAt: Date,
     signedAt: Date,
+    // Online signing. Only the token's sha256 is stored; the link itself exists only in the email and the staff response.
+    signer: { name: { type: String, trim: true, maxlength: 120 }, email: { type: String, trim: true, lowercase: true, maxlength: 254 } },
+    documentHash: String, // sha256 (hex) of the PDF bytes when it was sent; signing is refused if the file changed since
+    signTokenHash: { type: String, index: { unique: true, sparse: true } },
+    signTokenExpiresAt: Date,
+    viewedAt: Date,
+    signature: {
+      typedName: { type: String, maxlength: 120 },
+      ip: String,
+      userAgent: { type: String, maxlength: 300 },
+      at: Date,
+      documentHash: String,
+    },
   },
   { timestamps: true },
 );
+// The token hash never leaves the server.
+contractSchema.set('toJSON', { transform: (_d, r: Record<string, unknown>) => { delete r.signTokenHash; return r; } });
 export const Contract = model('Contract', contractSchema);
 
 // ---- audit log: who changed what, written by every staff mutation ----

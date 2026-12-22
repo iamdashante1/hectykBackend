@@ -14,6 +14,10 @@ export interface Principal {
   orgRole?: 'owner' | 'member';
   /** A member the owner has given invoice access. */
   canBill?: boolean;
+  /** A member the owner made a team admin: may invite and remove plain members. Never more than that. */
+  teamAdmin?: boolean;
+  /** Set only for a member limited to some projects: the projects they may see. Absent means every project. */
+  projectIds?: string[];
 }
 declare module 'express-serve-static-core' {
   interface Request { principal?: Principal }
@@ -76,7 +80,10 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
     if (!p) return next(unauthorized());
     if (p.role === 'client') {
       const m = await Membership.findOne({ memberId: p.clerkUserId }).lean();
-      if (m) { p.ownerId = m.ownerId; p.orgRole = 'member'; p.canBill = !!m.canBill; } else p.orgRole = 'owner';
+      if (m) {
+        p.ownerId = m.ownerId; p.orgRole = 'member'; p.canBill = !!m.canBill; p.teamAdmin = m.role === 'admin';
+        if (m.role !== 'admin' && m.allProjects === false) p.projectIds = (m.projectIds ?? []).map(String);
+      } else p.orgRole = 'owner';
     }
     req.principal = p;
     next();

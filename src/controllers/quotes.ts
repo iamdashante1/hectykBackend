@@ -6,6 +6,7 @@ import { HttpError, notFound, unauthorized } from '../lib/errors.js';
 import { idParam, isStaff } from '../lib/access.js';
 import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
+import { Retainer } from '../models/Retainer.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
 import { notify } from '../services/notify.js';
@@ -14,6 +15,7 @@ import { teamAddress } from '../services/email.js';
 import { audit } from '../lib/audit.js';
 import { notifyStaff } from '../services/push.js';
 import { requestSchema } from '../schemas/quotes.js';
+import { currentOf, ensureVersions, jmd, latestSent, mirror, versionsOf } from '../services/proposals.js';
 
 /** Handlers for routes/quotes.ts (wiring, paths and middleware live there). */
 
@@ -99,6 +101,13 @@ export const patchByIdStatus: RequestHandler = async (req, res, next) => {
     if (!q) throw notFound('Quote');
     if (!(NEXT[q.status] ?? []).includes(status)) throw new HttpError(409, 'invalid_state', `A ${q.status} quote cannot become ${status}`);
     q.status = status;
+    // Accepted by hand (e.g. agreed on a call): it's the version they were sent, or the current one if none was sent.
+    if (status === 'accepted') {
+      ensureVersions(q);
+      const v = latestSent(q) ?? currentOf(q);
+      q.acceptedVersion = v.n;
+      mirror(q, v);
+    }
     await q.save();
     await pushNotification(q.clerkUserId ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal' }, 'updates');
     await audit(req, 'quote.status', q.id, `${q.number} marked ${status}`);
@@ -113,25 +122,53 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     const id = idParam(req);
     const existing = await Quote.findById(id);
     if (!existing) throw notFound('Quote');
-    const owner = existing.clerkUserId || b.clerkUserId;
+    const owner = existing.clerkUserId || existing.clientId || b.clerkUserId;
     if (!owner) throw new HttpError(422, 'owner_required', 'This quote is not linked to an account; supply clerkUserId');
     const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { status: 'converted' }, { returnDocument: 'after' });
     if (!q) throw new HttpError(409, 'invalid_state', 'Only an accepted quote that has not been converted can be converted');
 
     // Invoices hold minor units (x100) so they line up with the payment provider; recurring lines are not invoiced here.
+    // The version the client accepted (old quotes without versions: their own lines).
+    const v = versionsOf(q).find((x) => x.n === q.acceptedVersion) ?? currentOf(q);
     const contact = q.contact!;
-    const oneTime = q.lines.filter((l) => l.billing === 'one-time');
+    const lineItems = invoiceLines(v.lines.filter((l) => l.billing === 'one-time'), v.discount);
+    if (!lineItems.length) throw new HttpError(422, 'nothing_to_invoice', 'This proposal has no one-time lines to invoice');
     const invoice = await Invoice.create({
       number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: contact.name, clientEmail: contact.email, currency: q.currency,
-      lineItems: oneTime.map((l) => ({ description: l.qty > 1 ? `${l.name} × ${l.qty}` : l.name, quantity: 1, unitAmount: l.lineTotal * 100 })),
-      total: q.oneTimeTotal * 100, status: 'draft', dueDate: new Date(Date.now() + b.dueDays * 864e5),
+      lineItems, total: lineItems.reduce((s, l) => s + l.unitAmount, 0), status: 'draft', dueDate: new Date(Date.now() + b.dueDays * 864e5),
     });
     const project = await Project.create({ clerkUserId: owner, name: b.projectName, tierId: q.tierId, quoteId: q._id });
-    const addons = q.lines.filter((l) => l.kind === 'addon');
+    const addons = v.lines.filter((l) => l.kind === 'addon');
     await DeliveryItem.insertMany(addons.map((l) => ({ clerkUserId: owner, quoteId: q._id, projectId: project._id, addonId: l.id, name: l.name, qty: l.qty, billing: l.billing })));
     q.invoiceId = invoice._id; q.projectId = project._id;
     await q.save();
-    await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" and draft ${invoice.number}`);
-    res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice.id, projectId: project.id, deliveryItems: addons.length, recurringNotInvoiced: q.lines.filter((l) => l.billing === 'monthly').map((l) => l.id) } });
+    // Monthly lines and the care plan become a retainer, paused: billing starts only when staff switch it on.
+    const care = catalog.carePlans.find((c) => c.id === q.carePlanId);
+    const monthly = [
+      ...v.lines.filter((l) => l.billing === 'monthly').map((l) => ({ description: l.name, quantity: l.qty, unitAmount: l.unitPrice * 100 })),
+      ...(care ? [{ description: `${care.name} care plan`, quantity: 1, unitAmount: care.fromMonthly * 100 }] : []),
+    ];
+    const retainer = monthly.length
+      ? await Retainer.create({ clientId: owner, clientName: contact.name, clientEmail: contact.email, title: `${b.projectName}: monthly`, projectId: project.id, quoteId: q.id, lines: monthly, currency: q.currency, dayOfMonth: Math.min(new Date().getUTCDate(), 28), status: 'paused' })
+      : null;
+    await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" and draft ${invoice.number}${retainer ? ' (+ paused retainer)' : ''}`);
+    res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice.id, projectId: project.id, deliveryItems: addons.length, retainerId: retainer?.id ?? null } });
   } catch (e) { next(e); }
 };
+
+/**
+ * One-time proposal lines as invoice lines in minor units. Invoice lines can't be negative, so a discount is taken off the
+ * lines in order and each line it touches says so; the total still equals the accepted one-time total.
+ */
+export function invoiceLines(lines: { name: string; qty: number; lineTotal: number }[], discount: number) {
+  let left = discount;
+  const out: { description: string; quantity: number; unitAmount: number }[] = [];
+  for (const l of lines) {
+    const off = Math.min(left, l.lineTotal);
+    left -= off;
+    const name = l.qty > 1 ? `${l.name} × ${l.qty}` : l.name;
+    if (off > 0 && off === l.lineTotal) continue; // fully covered by the discount: nothing to bill for it
+    out.push({ description: off ? `${name} (less ${jmd(off)} discount)` : name, quantity: 1, unitAmount: (l.lineTotal - off) * 100 });
+  }
+  return out;
+}

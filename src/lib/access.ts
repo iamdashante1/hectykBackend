@@ -16,6 +16,18 @@ export function scopeUserId(req: Request): string {
 /** The account whose data this person works with: their own, or the owner's account if they are a team member. */
 export const ownerOf = (req: Request): string => req.principal!.ownerId ?? req.principal!.clerkUserId;
 
+/**
+ * Projects this person is limited to, or null when they see all of the account's projects (staff, owners, team admins,
+ * and members the owner left on "All projects").
+ */
+export const limitedProjects = (req: Request): string[] | null => (isStaff(req) ? null : req.principal?.projectIds ?? null);
+
+/** Whether this person may see a project (and what hangs off it). Account-level items (no project) are for unlimited people. */
+export function canSeeProject(req: Request, projectId: unknown): boolean {
+  const only = limitedProjects(req);
+  return !only || (projectId != null && only.includes(String(projectId)));
+}
+
 /** Mongo ids arrive as strings in URLs; reject junk with a 404 instead of letting the driver throw. */
 export const objectId = z.string().regex(/^[a-f0-9]{24}$/i);
 export function idParam(req: Request): string {

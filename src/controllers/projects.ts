@@ -1,7 +1,10 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
-import { idParam, isStaff, ownerOf, scopeUserId } from '../lib/access.js';
+import { canSeeProject, idParam, isStaff, limitedProjects, ownerOf, scopeUserId } from '../lib/access.js';
+import { Membership } from '../models/Team.js';
+import { pushToTeam, emailTeam } from '../services/teamNotify.js';
+import { teamEvent } from '../services/teamEvents.js';
 import { DELIVERY_STATUSES, PROJECT_STATUSES, DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
 import { notify } from '../services/notify.js';
 import { audit } from '../lib/audit.js';
@@ -21,14 +24,16 @@ export const getProjects: RequestHandler = async (req, res, next) => {
   try {
     const all = isStaff(req) && typeof req.query.clientId !== 'string'; // staff see every client's projects
     // A pitch is the team's draft, not the client's project yet: clients never see one.
-    res.json({ data: await Project.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : { status: { $ne: 'pitch' } }) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(200) });
+    // A member the owner limited to some projects sees only those.
+    const only = limitedProjects(req);
+    res.json({ data: await Project.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : { status: { $ne: 'pitch' } }), ...(only ? { _id: { $in: only } } : {}) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(200) });
   } catch (e) { next(e); }
 };
 
 export const getById: RequestHandler = async (req, res, next) => {
   try {
     const p = await Project.findById(idParam(req));
-    if (!p || (!isStaff(req) && (p.clerkUserId !== ownerOf(req) || p.status === 'pitch'))) throw notFound('Project');
+    if (!p || (!isStaff(req) && (p.clerkUserId !== ownerOf(req) || p.status === 'pitch' || !canSeeProject(req, p.id)))) throw notFound('Project');
     res.json({ data: p });
   } catch (e) { next(e); }
 };
@@ -50,6 +55,9 @@ export const postProjectRequest: RequestHandler = async (req, res, next) => {
     const { name, ...brief } = b;
     const p = await Project.create({ clerkUserId: owner, name, status: 'requested', brief: { ...brief, deadline: brief.deadline || undefined } });
     await audit(req, 'project.request', p.id, `Client asked for "${p.name}" (${b.type})`);
+    // A member limited to some projects can always see the ones they asked for.
+    if (limitedProjects(req)) await Membership.updateOne({ memberId: req.principal!.clerkUserId }, { $addToSet: { projectIds: p.id } });
+    await teamEvent(req, owner, { kind: 'project_request', summary: `Asked for a new project: ${p.name}`, projectId: p.id, url: `/portal/projects/${p.id}` });
     await notifyStaff({ title: `New project request: ${p.name}`, body: `${b.type}. ${b.goal.slice(0, 140)}`, url: `/(app)/project/${p.id}` }); // a screen in the team's mobile app, like every staff alert
     res.status(201).json({ data: p });
   } catch (e) { next(e); }
@@ -60,9 +68,17 @@ export const postProjects: RequestHandler = async (req, res, next) => {
     const b = z.object({ clerkUserId: z.string().min(1), name: z.string().trim().min(1).max(200), tierId: z.string().max(40).optional(), clientEmail: z.string().email().optional(), milestones: milestones.default([]), status: z.enum(['pitch', 'onboarding']).default('onboarding') }).parse(req.body);
     const p = await Project.create({ clerkUserId: b.clerkUserId, name: b.name, tierId: b.tierId, milestones: b.milestones, status: b.status });
     const pitch = b.status === 'pitch';
-    if (!pitch) await pushNotification(b.clerkUserId, { title: `Project created: ${p.name}`, url: `/portal/projects/${p.id}` }, 'updates');
+    if (!pitch) {
+      const note = { title: `Project created: ${p.name}`, url: `/portal/projects/${p.id}` };
+      await pushNotification(b.clerkUserId, note, 'updates');
+      await pushToTeam(b.clerkUserId, note, 'updates', { projectId: p.id });
+    }
     await audit(req, 'project.create', p.id, pitch ? `Pitch "${p.name}" created` : `Project "${p.name}" created`);
-    if (b.clientEmail && !pitch) await notify({ to: b.clientEmail, recipientId: b.clerkUserId, template: 'project-created', data: { project_name: p.name, project_url: portalLink(`/projects/${p.id}`) }, dedupeKey: `project-created-${p.id}` });
+    if (!pitch) {
+      const data = { project_name: p.name, project_url: portalLink(`/projects/${p.id}`) };
+      if (b.clientEmail) await notify({ to: b.clientEmail, recipientId: b.clerkUserId, template: 'project-created', data, dedupeKey: `project-created-${p.id}` });
+      await emailTeam({ ownerId: b.clerkUserId, template: 'project-created', data, dedupeKey: `project-created-${p.id}`, projectId: p.id, alreadySent: [b.clientEmail] });
+    }
     res.status(201).json({ data: p });
   } catch (e) { next(e); }
 };
@@ -87,7 +103,8 @@ export const patchById: RequestHandler = async (req, res, next) => {
 export const getDelivery: RequestHandler = async (req, res, next) => {
   try {
     const all = isStaff(req) && typeof req.query.clientId !== 'string';
-    res.json({ data: await DeliveryItem.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(300) });
+    const only = limitedProjects(req);
+    res.json({ data: await DeliveryItem.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(only ? { projectId: { $in: only } } : {}) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(300) });
   } catch (e) { next(e); }
 };
 
@@ -100,7 +117,9 @@ export const patchDeliveryById: RequestHandler = async (req, res, next) => {
     d.status = b.status;
     if (b.note !== undefined) d.note = b.note;
     await d.save();
-    await pushNotification(d.clerkUserId, { title: `${d.name}: ${b.status.replace(/_/g, ' ')}`, body: d.note ?? undefined, url: '/portal/projects' }, 'updates');
+    const note = { title: `${d.name}: ${b.status.replace(/_/g, ' ')}`, body: d.note ?? undefined, url: '/portal/projects' };
+    await pushNotification(d.clerkUserId, note, 'updates');
+    await pushToTeam(d.clerkUserId, note, 'updates', { projectId: d.projectId, strict: true });
     await deliveryChanged(d, beforeStatus, b.status);
     await audit(req, 'delivery.update', d.id, `${d.name} → ${b.status.replace(/_/g, ' ')}`);
     res.json({ data: d });
@@ -170,6 +189,7 @@ export const postOnboardingComplete: RequestHandler = async (req, res, next) => 
     const org = (doc.answers as unknown as Map<string, string>).get('org') ?? 'A client';
     await notifyStaff({ title: `Onboarding submitted: ${org}`, body: 'Their answers are ready to review.', url: `/(app)/client/${owner}` });
     await audit(req, 'onboarding.complete', doc.id, `Onboarding submitted for ${org}`);
+    await teamEvent(req, owner, { kind: 'onboarding', summary: 'Submitted the onboarding answers', url: '/portal' });
     // Mirror it on the user's Clerk record. Not fatal: the database record above is what counts.
     await setOnboarded(owner).catch((e) => logger.warn({ source: 'onboarding', err: String(e) }, 'could not mark the Clerk user onboarded'));
     res.json({ data: doc });
