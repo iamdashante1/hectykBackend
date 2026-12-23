@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { logger } from '../lib/logger.js';
 import { JobLock } from '../models/JobLock.js';
+import { flagOn, type FlagKey } from '../services/flags.js';
 
 export interface Job {
   name: string;
@@ -8,6 +9,8 @@ export interface Job {
   everyMs: number;
   /** Skipped (and logged once at start) when this returns a reason. */
   disabled?: () => string | null;
+  /** Rests while this server flag is off. Checked before every run, so switching it needs no restart. */
+  flag?: FlagKey;
   /** Must be idempotent: a run can repeat after a crash. Returns a short summary for the log. */
   run: (now: Date) => Promise<string>;
 }
@@ -42,6 +45,7 @@ export async function release(name: string, owner: string, everyMs: number, outc
 
 /** Runs one job now if this instance can take its lease. Returns the summary, or null when it wasn't this instance's turn. */
 export async function runOnce(job: Job, owner: string, now = new Date()): Promise<string | null> {
+  if (job.flag && !(await flagOn(job.flag))) return null;
   if (!(await acquire(job.name, owner, now))) return null;
   try {
     const result = await job.run(now);

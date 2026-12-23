@@ -1,9 +1,11 @@
 import express, { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { getIssuePage } from '../controllers/newsletter.js';
+import { getPublicFlags } from '../controllers/flags.js';
 import * as c from '../controllers/public.js';
 import * as signing from '../controllers/signing.js';
 import * as proposals from '../controllers/proposals.js';
+import { whenOn } from '../services/flags.js';
 
 // Unauthenticated write endpoints get a much tighter limit than the global one.
 const formLimit = rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: { code: 'rate_limited', message: 'Too many requests. Please try again later.' } } });
@@ -12,8 +14,9 @@ const formLimit = rateLimit({ windowMs: 15 * 60_000, limit: 10, standardHeaders:
 const unsubLimit = rateLimit({ windowMs: 60_000, limit: process.env.VITEST ? 1000 : 30, standardHeaders: true, legacyHeaders: false });
 
 export const publicRouter = Router();
-publicRouter.post('/inquiries', formLimit, c.postInquiries);
-publicRouter.post('/newsletter', formLimit, c.postNewsletter);
+publicRouter.get('/flags', getPublicFlags); // which features are on (services/flags.ts)
+publicRouter.post('/inquiries', formLimit, whenOn('enquiries'), c.postInquiries);
+publicRouter.post('/newsletter', formLimit, whenOn('newsletter-signup'), c.postNewsletter);
 publicRouter.get('/newsletter/issues/:id', unsubLimit, getIssuePage);
 publicRouter.get('/newsletter/unsubscribe', unsubLimit, c.getNewsletterUnsubscribe);
 publicRouter.post('/newsletter/unsubscribe', unsubLimit, express.urlencoded({ extended: false, limit: '2kb' }), c.postNewsletterUnsubscribe);

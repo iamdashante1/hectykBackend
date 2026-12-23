@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/team.js';
 import { getStaffOnboarding } from '../controllers/projects.js';
+import { whenOn } from '../services/flags.js';
 
 export const meRouter = Router();
 meRouter.use(requireAuth);
@@ -11,7 +12,7 @@ export const teamRouter = Router();
 teamRouter.use(requireAuth);
 teamRouter.get('/', c.getTeam);
 teamRouter.get('/activity', c.getTeamActivity);
-teamRouter.post('/invites', c.postTeamInvites);
+teamRouter.post('/invites', whenOn('team-invites'), c.postTeamInvites);
 teamRouter.delete('/invites/:id', c.deleteTeamInvitesById);
 teamRouter.post('/invites/:id/resend', c.postTeamInvitesResend);
 teamRouter.post('/invites/:id/accept', c.postInviteAccept); // the invited person, matched by their account email

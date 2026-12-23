@@ -13,6 +13,7 @@ const DAY = 864e5;
  */
 export const invoiceReminders: Job = {
   name: 'invoice-reminders',
+  flag: 'invoice-reminders',
   everyMs: 60 * 60_000,
   async run(now) {
     const t = now.getTime();

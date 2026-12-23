@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { HttpError } from '../lib/errors.js';
 import { notify } from '../services/notify.js';
 import { sendClerkEmail } from '../services/clerkEmails.js';
+import { flagOn } from '../services/flags.js';
 import { moveSubscription, subscribeAccount } from '../services/newsletter.js';
 import { forgetUser } from '../services/accounts.js';
 
@@ -23,7 +24,7 @@ export const postClerk: RequestHandler = async (req, res, next) => {
       const verified = primary?.verification?.status === 'verified';
       // Clients get the newsletter from the start and can turn it off (Settings, or any issue). Studio staff don't.
       const role = (u.public_metadata as { role?: string } | null)?.role;
-      if (primary && verified && role !== 'admin' && role !== 'team') await subscribeAccount(u.id, primary.email_address);
+      if (primary && verified && role !== 'admin' && role !== 'team' && (await flagOn('newsletter-new-accounts'))) await subscribeAccount(u.id, primary.email_address);
       if (primary && verified)
         await notify({
           to: primary.email_address,

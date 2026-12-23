@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/desk.js';
+import { whenOn } from '../services/flags.js';
 
 // ---- support ----
 export const supportRouter = Router();
 supportRouter.use(requireAuth);
-supportRouter.post('/', c.postSupport);
+supportRouter.post('/', whenOn('support'), c.postSupport);
 supportRouter.get('/', c.getSupport);
 supportRouter.post('/:id/resolve', requireRole('admin', 'team'), c.postByIdResolve);
 
@@ -19,7 +20,7 @@ notificationsRouter.post('/:id/read', c.postNotificationsByIdRead);
 // ---- meetings ----
 export const meetingsRouter = Router();
 meetingsRouter.use(requireAuth);
-meetingsRouter.post('/', c.postMeetings);
+meetingsRouter.post('/', whenOn('meetings'), c.postMeetings);
 meetingsRouter.get('/', c.getMeetings);
 meetingsRouter.post('/schedule', requireRole('admin', 'team'), c.postMeetingsSchedule);
 meetingsRouter.post('/:id/confirm', requireRole('admin', 'team'), c.postMeetingsByIdConfirm);

@@ -11,6 +11,7 @@ const HOUR = 36e5;
  */
 export const meetingReminders: Job = {
   name: 'meeting-reminders',
+  flag: 'meeting-reminders',
   everyMs: 15 * 60_000,
   async run(now) {
     const t = now.getTime();

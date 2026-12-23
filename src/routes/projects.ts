@@ -2,11 +2,12 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/projects.js';
 import * as mail from '../controllers/projectEmails.js';
+import { whenOn } from '../services/flags.js';
 
 export const projectsRouter = Router();
 projectsRouter.use(requireAuth);
 projectsRouter.get('/', c.getProjects);
-projectsRouter.post('/requests', c.postProjectRequest); // a client's own brief
+projectsRouter.post('/requests', whenOn('project-requests'), c.postProjectRequest); // a client's own brief
 projectsRouter.get('/:id', c.getById);
 projectsRouter.post('/', requireRole('admin', 'team'), c.postProjects);
 projectsRouter.get('/:id/emails', requireRole('admin', 'team'), mail.getProjectEmails);

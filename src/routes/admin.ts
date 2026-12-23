@@ -3,6 +3,7 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/admin.js';
 import * as staff from '../controllers/staff.js';
 import * as signing from '../controllers/signing.js';
+import * as flags from '../controllers/flags.js';
 import * as newsletter from '../controllers/newsletter.js';
 import * as retainers from '../controllers/retainers.js';
 
@@ -53,6 +54,9 @@ adminRouter.post('/newsletter/issues/:id/schedule', newsletter.postIssueSchedule
 adminRouter.post('/newsletter/issues/:id/unschedule', newsletter.postIssueUnschedule);
 adminRouter.post('/newsletter/test', newsletter.postNewsletterTest);
 adminRouter.post('/newsletter/send', newsletter.postNewsletterSend);
+// Server flags (services/flags.ts): team members can see them, admins switch them.
+adminRouter.get('/flags', flags.getFlags);
+adminRouter.patch('/flags/:key', requireRole('admin'), flags.patchFlag);
 // Who has studio access (admin or team). Admins only: team members can't grant themselves more.
 adminRouter.get('/admins', requireRole('admin'), staff.getStaff);
 adminRouter.post('/admins', requireRole('admin'), staff.postStaff);
