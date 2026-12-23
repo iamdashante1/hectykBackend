@@ -11,6 +11,10 @@ export type SendResult =
 
 const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
 
+/** Emails written and signed by Dashante come from Dashante, and replies go there. Everything else comes from EMAIL_FROM (support@). */
+export const FROM_DASHANTE = 'Dashante at Hectyk <dashante@hectyk.com>';
+const PERSONAL = new Set(['thank-you']);
+
 /** Address people reply to and the team reads: shown in email footers and used as the internal recipient. */
 export const teamAddress = () => env.EMAIL_REPLY_TO ?? env.EMAIL_FROM?.match(/<([^>]+)>/)?.[1] ?? env.EMAIL_FROM;
 
@@ -41,6 +45,8 @@ export async function sendTemplate(opts: {
   replyTo?: string;
   /** Same key => Resend de-duplicates retries, so one event never sends twice. */
   idempotencyKey?: string;
+  /** Set when the caller keeps an EmailLog row: delivery events then know there is one to update. */
+  logged?: boolean;
 }): Promise<SendResult> {
   if (!resend || !env.EMAIL_FROM) return { status: 'skipped', reason: 'RESEND_API_KEY or EMAIL_FROM not configured' };
   let email: Content;
@@ -49,17 +55,17 @@ export async function sendTemplate(opts: {
   } catch (e) {
     return { status: 'failed', error: e instanceof EmailDataError ? e.message : 'template render error' };
   }
-  return deliver({ ...opts, ...email });
+  return deliver({ ...(PERSONAL.has(opts.template) ? { from: FROM_DASHANTE, replyTo: FROM_DASHANTE } : {}), ...opts, ...email });
 }
 
 interface Content { subject: string; html: string; text: string }
 /** Sends finished words as they are. Only for mail another service wrote for us (Clerk's); everything of ours is a template. */
-export async function deliver(opts: Content & { to: string; replyTo?: string; idempotencyKey?: string }): Promise<SendResult> {
+export async function deliver(opts: Content & { to: string; from?: string; replyTo?: string; idempotencyKey?: string; logged?: boolean }): Promise<SendResult> {
   if (!resend || !env.EMAIL_FROM) return { status: 'skipped', reason: 'RESEND_API_KEY or EMAIL_FROM not configured' };
   try {
     const { data, error } = await resend.emails.send(
       // Emails say "reply to this email", so replies go to the inbox the team reads.
-      { from: env.EMAIL_FROM, to: opts.to, subject: opts.subject, html: opts.html, text: opts.text, replyTo: opts.replyTo ?? env.EMAIL_REPLY_TO },
+      { from: opts.from ?? env.EMAIL_FROM, to: opts.to, subject: opts.subject, html: opts.html, text: opts.text, replyTo: opts.replyTo ?? env.EMAIL_REPLY_TO, ...(opts.logged ? { tags: [{ name: 'log', value: '1' }] } : {}) },
       opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : undefined,
     );
     if (error || !data) return { status: 'failed', error: error?.message ?? 'unknown Resend error' };

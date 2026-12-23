@@ -31,12 +31,12 @@ export async function optedOut(recipientId: string | undefined, template: string
  * `recipientId` (the recipient's Clerk id) lets their email choices apply; pass it whenever the recipient is a portal user.
  * Never throws: a mail problem must not undo the business action that triggered it.
  */
-export async function notify(opts: { to: string; template: string; data: Record<string, string>; dedupeKey: string; recipientId?: string }): Promise<SendResult> {
+export async function notify(opts: { to: string; template: string; data: Record<string, string>; dedupeKey: string; recipientId?: string; replyTo?: string }): Promise<SendResult> {
   try {
     if (await EmailLog.exists({ dedupeKey: opts.dedupeKey, status: 'accepted' })) return { status: 'skipped', reason: 'already sent' };
     const r: SendResult = (await optedOut(opts.recipientId, opts.template))
       ? { status: 'skipped', reason: 'opted out' }
-      : await sendTemplate({ to: opts.to, template: opts.template, data: opts.data, idempotencyKey: opts.dedupeKey });
+      : await sendTemplate({ to: opts.to, template: opts.template, data: opts.data, ...(opts.replyTo ? { replyTo: opts.replyTo } : {}), idempotencyKey: opts.dedupeKey, logged: true });
     await EmailLog.updateOne(
       { dedupeKey: opts.dedupeKey },
       { $set: { template: opts.template, to: opts.to, status: r.status, providerId: r.status === 'accepted' ? r.providerId : undefined, error: r.status === 'failed' ? r.error : r.status === 'skipped' ? r.reason : undefined } },

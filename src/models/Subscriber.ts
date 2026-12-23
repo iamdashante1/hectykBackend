@@ -6,6 +6,7 @@ const subscriberSchema = new Schema(
     // Existing documents have no status: they count as subscribed.
     status: { type: String, enum: ['subscribed', 'unsubscribed'], default: 'subscribed', index: true },
     unsubscribedAt: Date,
+    stoppedBy: { type: String, enum: ['bounce', 'complaint'] }, // we stopped it: the address doesn't work, or they marked an issue as spam
     // The portal account this is, when there is one: subscribed when the account was made, switched on and off in Settings.
     clerkUserId: { type: String, sparse: true, unique: true },
     welcomedAt: Date, // when the welcome email was accepted, so it's sent once per subscription
@@ -47,6 +48,10 @@ const issueSchema = new Schema(
     recipients: { type: Number, default: 0 },
     accepted: { type: Number, default: 0 },
     failed: { type: Number, default: 0 },
+    // From Resend's delivery events, so they keep growing for a while after sending.
+    delivered: { type: Number, default: 0 },
+    bounced: { type: Number, default: 0 },
+    complained: { type: Number, default: 0 },
     sentAt: Date,
     createdBy: { type: String, required: true },
   },

@@ -3,6 +3,7 @@ import { verifyWebhook } from '@clerk/express/webhooks';
 import { env } from '../config/env.js';
 import { HttpError } from '../lib/errors.js';
 import { notify } from '../services/notify.js';
+import { handleEmailEvent, signatureValid } from '../services/emailEvents.js';
 import { sendClerkEmail } from '../services/clerkEmails.js';
 import { flagOn } from '../services/flags.js';
 import { moveSubscription, subscribeAccount } from '../services/newsletter.js';
@@ -40,6 +41,18 @@ export const postClerk: RequestHandler = async (req, res, next) => {
     }
     if (evt.type === 'email.created') await sendClerkEmail(evt.data);
     if (evt.type === 'user.deleted' && evt.data.id) await forgetUser(evt.data.id);
+    res.status(204).end();
+  } catch (e) { next(e); }
+};
+
+export const postResend: RequestHandler = async (req, res, next) => {
+  try {
+    if (!env.RESEND_WEBHOOK_SECRET) throw new HttpError(503, 'not_configured', 'Resend webhook secret is not configured');
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), id = req.header('svix-id');
+    if (!signatureValid(body, { id, timestamp: req.header('svix-timestamp'), signature: req.header('svix-signature') }, env.RESEND_WEBHOOK_SECRET)) throw new HttpError(400, 'bad_signature', 'Invalid webhook signature');
+    let event: unknown;
+    try { event = JSON.parse(body.toString('utf8')); } catch { throw new HttpError(400, 'bad_request', 'Not JSON'); }
+    await handleEmailEvent(id!, event);
     res.status(204).end();
   } catch (e) { next(e); }
 };

@@ -9,7 +9,9 @@ Scope: work only inside `Frontend/` and `Backend/`.
 4. Errors use the `{ error: { code, message } }` envelope via `lib/errors.ts`. No stack traces or driver errors in responses.
 5. Financial and contractual data (proposals, contracts, invoices, payments) is server-authoritative, versioned, and never
    silently mutated once issued. Payment/signature status only changes via verified provider webhooks.
-6. Email is sent only from the server (Resend), idempotently; "accepted by Resend" ≠ "delivered".
+6. Email is sent only from the server (Resend), idempotently; "accepted by Resend" ≠ "delivered":
+   delivery comes from `POST /api/webhooks/resend` (`services/emailEvents.ts`). Everything is from support@hectyk.com, except emails signed by
+   Dashante (`PERSONAL` in `services/email.ts`), which are from dashante@hectyk.com. Send with `notify()`, so it shows in the app's Emails screen.
 7. Private files: private storage + short-lived signed access; never permanent public URLs.
 8. Never fake provider results. Unconfigured provider → documented boundary and an honest error.
 9. Structure: `routes/ controllers/ services/ models/ schemas/` per feature; no giant route files.

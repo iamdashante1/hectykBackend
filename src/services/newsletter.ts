@@ -81,12 +81,14 @@ export const contentOf = (i: Issue): IssueContent => ({
   links: i.links.map((l) => ({ title: l.title ?? '', text: l.text ?? '', url: l.url ?? '' })), ask: str(i.ask), ps: str(i.ps), number: i.number, date: i.sentAt ?? i.sendAt ?? undefined,
 });
 
-const message = (to: string, subscriberId: string, c: IssueContent, opts: { viewUrl?: string; reason?: string } = {}) => {
+/** `issue` marks the email, so Resend's delivery events can be counted against it (services/emailEvents.ts). */
+const message = (to: string, subscriberId: string, c: IssueContent, opts: { viewUrl?: string; reason?: string; issue?: string } = {}) => {
   const unsub = unsubscribeUrl(subscriberId);
   const { subject, html, text } = renderNewsletter(c, unsub, opts);
   return {
     from: env.EMAIL_FROM!, to, subject, html, text, replyTo: teamAddress() ?? undefined,
     headers: { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+    tags: [{ name: 'newsletter', value: opts.issue ?? 'other' }],
   };
 };
 
@@ -127,7 +129,7 @@ export async function startIssue(id: string, from: ('draft' | 'scheduled' | 'fai
   const number = (await NewsletterIssue.countDocuments({ status: 'sent' })) + 1;
   const issue = await NewsletterIssue.findOneAndUpdate(
     { _id: id, status: { $in: from } },
-    { $set: { status: 'sending', number, accepted: 0, failed: 0 }, $unset: { cursor: 1, sendAt: 1 } },
+    { $set: { status: 'sending', number, accepted: 0, failed: 0, delivered: 0, bounced: 0, complained: 0 }, $unset: { cursor: 1, sendAt: 1 } },
     { returnDocument: 'after' },
   );
   if (issue && !issue.host) { issue.host = hostFor(number); await issue.save(); }
@@ -155,7 +157,7 @@ export async function deliverIssue(issueId: string) {
       const chunk = await Subscriber.find({ ...filter, ...(cursor ? { _id: { $gt: cursor } } : {}) }).sort({ _id: 1 }).limit(100).select('email clerkUserId').lean();
       if (!chunk.length) break;
       try {
-        const { data, error } = await resend!.batch.send(chunk.map((s) => message(s.email, String(s._id), content, { viewUrl: view, reason: s.clerkUserId ? ACCOUNT_REASON : undefined })), { idempotencyKey: `newsletter-${issueId}-${chunk[0]!._id}` });
+        const { data, error } = await resend!.batch.send(chunk.map((s) => message(s.email, String(s._id), content, { issue: issueId, viewUrl: view, reason: s.clerkUserId ? ACCOUNT_REASON : undefined })), { idempotencyKey: `newsletter-${issueId}-${chunk[0]!._id}` });
         if (error) { failed += chunk.length; logger.error({ source: 'newsletter', message: error.message }); } else accepted += data?.data?.length ?? chunk.length;
       } catch (e) { failed += chunk.length; logger.error({ source: 'newsletter', message: e instanceof Error ? e.message : String(e) }); }
       cursor = String(chunk.at(-1)!._id);
@@ -211,7 +213,7 @@ export async function newsletterChoice(clerkUserId: string): Promise<boolean | n
 
 /** Settings → Notifications. False when they want it and we have no address to send it to. */
 export async function chooseNewsletter(clerkUserId: string, on: boolean): Promise<boolean> {
-  const set = on ? { $set: { status: 'subscribed' as const }, $unset: { unsubscribedAt: 1 as const } } : { $set: { status: 'unsubscribed' as const, unsubscribedAt: new Date() } };
+  const set = on ? { $set: { status: 'subscribed' as const }, $unset: { unsubscribedAt: 1 as const, stoppedBy: 1 as const } } : { $set: { status: 'unsubscribed' as const, unsubscribedAt: new Date() } };
   if ((await Subscriber.updateOne({ clerkUserId }, set)).matchedCount) return true;
   const email = await getUserEmail(clerkUserId);
   if (!email) return !on;

@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/admin.js';
 import * as staff from '../controllers/staff.js';
 import * as signing from '../controllers/signing.js';
+import * as emails from '../controllers/emails.js';
 import * as flags from '../controllers/flags.js';
 import * as newsletter from '../controllers/newsletter.js';
 import * as retainers from '../controllers/retainers.js';
@@ -54,6 +56,10 @@ adminRouter.post('/newsletter/issues/:id/schedule', newsletter.postIssueSchedule
 adminRouter.post('/newsletter/issues/:id/unschedule', newsletter.postIssueUnschedule);
 adminRouter.post('/newsletter/test', newsletter.postNewsletterTest);
 adminRouter.post('/newsletter/send', newsletter.postNewsletterSend);
+// Every email the server sent, what became of it, and what is set up.
+const testLimit = rateLimit({ windowMs: 10 * 60_000, limit: process.env.VITEST ? 1000 : 5, standardHeaders: true, legacyHeaders: false, message: { error: { code: 'rate_limited', message: 'That’s enough tests for now. Try again in a few minutes.' } } });
+adminRouter.get('/emails', emails.getEmails);
+adminRouter.post('/emails/test', testLimit, emails.postEmailTest);
 // Server flags (services/flags.ts): team members can see them, admins switch them.
 adminRouter.get('/flags', flags.getFlags);
 adminRouter.patch('/flags/:key', requireRole('admin'), flags.patchFlag);

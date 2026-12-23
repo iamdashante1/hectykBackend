@@ -37,7 +37,7 @@ export async function sendClerkEmail(e: ClerkEmail) {
   if ((!r || r.status === 'failed') && e.subject && e.body) {
     if (r?.status === 'failed') logger.error({ source: 'clerk-email', slug: e.slug, message: r.error });
     if (await EmailLog.exists({ dedupeKey: key, status: 'accepted' })) return;
-    r = await deliver({ to: e.to_email_address, subject: e.subject, html: e.body, text: e.body_plain ?? '', idempotencyKey: `${key}-clerk` });
+    r = await deliver({ to: e.to_email_address, subject: e.subject, html: e.body, text: e.body_plain ?? '', idempotencyKey: `${key}-clerk`, logged: true });
     await EmailLog.updateOne({ dedupeKey: key }, { $set: { template: `clerk:${e.slug ?? 'unknown'}`, to: e.to_email_address, status: r.status, providerId: r.status === 'accepted' ? r.providerId : undefined, error: r.status === 'failed' ? r.error : r.status === 'skipped' ? r.reason : undefined } }, { upsert: true });
   }
   if (r?.status === 'accepted' || (r?.status === 'skipped' && r.reason === 'already sent')) return;

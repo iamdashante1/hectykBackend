@@ -5,7 +5,8 @@ import { clerkConfigured } from '../middleware/auth.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Subscriber } from '../models/Subscriber.js';
 import { INQUIRY_SUBJECTS, inquirySchema, newsletterSchema } from '../schemas/public.js';
-import { sendTemplate, teamAddress, type SendResult } from '../services/email.js';
+import { teamAddress, type SendResult } from '../services/email.js';
+import { notify } from '../services/notify.js';
 import { notifyStaff } from '../services/push.js';
 import { sendPage } from '../lib/page.js';
 import { sendWelcome, unsubscribeTokenValid } from '../services/newsletter.js';
@@ -34,19 +35,19 @@ export const postInquiries: RequestHandler = async (req, res, next) => {
     // Emails run after the inquiry is stored, so a mail failure never loses the message.
     const to = teamAddress();
     const internal: SendResult = to
-      ? await sendTemplate({
+      ? await notify({
           to,
           replyTo: body.email,
           template: 'inquiry-internal',
           data: { client_full_name: body.name, email: body.email, message: body.subject ? `Subject: ${SUBJECT_LABEL[body.subject]}
 
 ${body.message}` : body.message },
-          idempotencyKey: `inquiry-internal-${doc.id}`,
+          dedupeKey: `inquiry-internal-${doc.id}`,
         })
       : { status: 'skipped', reason: 'no team address configured' };
     // The auto-reply promises a response time, so it is only sent once the owner has configured one.
     const ack: SendResult = env.INQUIRY_RESPONSE_WINDOW
-      ? await sendTemplate({
+      ? await notify({
           to: body.email,
           template: 'inquiry-received',
           data: {
@@ -55,7 +56,7 @@ ${body.message}` : body.message },
             response_window: env.INQUIRY_RESPONSE_WINDOW,
             dashboard_url: `${env.APP_URL}/sign-up`,
           },
-          idempotencyKey: `inquiry-ack-${doc.id}`,
+          dedupeKey: `inquiry-ack-${doc.id}`,
         })
       : { status: 'skipped', reason: 'INQUIRY_RESPONSE_WINDOW not configured' };
     const record = (r: SendResult) => ({
@@ -78,7 +79,7 @@ export const postNewsletter: RequestHandler = async (req, res, next) => {
     const before = await Subscriber.findOne({ email: email.toLowerCase() });
     const sub = await Subscriber.findOneAndUpdate(
       { email: email.toLowerCase() },
-      { $set: { status: 'subscribed' }, $unset: { unsubscribedAt: 1 }, $setOnInsert: { email: email.toLowerCase() } },
+      { $set: { status: 'subscribed' }, $unset: { unsubscribedAt: 1, stoppedBy: 1 }, $setOnInsert: { email: email.toLowerCase() } },
       { upsert: true, returnDocument: 'after' },
     );
     const fresh = !before || before.status === 'unsubscribed';

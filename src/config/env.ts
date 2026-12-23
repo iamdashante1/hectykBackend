@@ -12,8 +12,11 @@ const schema = z.object({
   CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(),
   // Resend: only needed once email sending is enabled.
   RESEND_API_KEY: z.string().optional(),
-  EMAIL_FROM: z.string().optional(),
+  // Who emails come from. The few that are personally from Dashante have their own sender (services/email.ts).
+  EMAIL_FROM: z.string().default('Hectyk <support@hectyk.com>'),
   EMAIL_REPLY_TO: z.string().optional(),
+  // Signs what Resend tells us about delivery (POST /api/webhooks/resend). Shown on the webhook's page in Resend.
+  RESEND_WEBHOOK_SECRET: z.string().startsWith('whsec_').optional(),
   // Extra browser origins allowed to call the API besides APP_URL (comma-separated), e.g. a staging or preview site.
   CORS_ORIGINS: z.string().optional().transform((v) => (v ?? '').split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean))
     .pipe(z.array(z.string().url('CORS_ORIGINS must be comma-separated URLs'))),
