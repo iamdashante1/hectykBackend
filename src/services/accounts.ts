@@ -1,6 +1,7 @@
 import { AuditEvent, DeviceToken } from '../models/Admin.js';
 import { Notification } from '../models/Desk.js';
 import { Invitation, Membership } from '../models/Team.js';
+import { Subscriber } from '../models/Subscriber.js';
 import { Preference } from '../models/Work.js';
 
 /**
@@ -9,15 +10,16 @@ import { Preference } from '../models/Work.js';
  * files, meetings and support history stay for the studio's accounts and legal obligations. Idempotent.
  */
 export async function forgetUser(clerkUserId: string) {
-  const [asMember, asOwner, invites, prefs, notes, devices] = await Promise.all([
+  const [asMember, asOwner, invites, prefs, notes, devices, letters] = await Promise.all([
     Membership.deleteMany({ memberId: clerkUserId }),
     Membership.deleteMany({ ownerId: clerkUserId }), // their team members go back to their own accounts
     Invitation.deleteMany({ ownerId: clerkUserId }),
     Preference.deleteMany({ clerkUserId }),
     Notification.deleteMany({ clerkUserId }),
     DeviceToken.deleteMany({ clerkUserId }),
+    Subscriber.deleteMany({ clerkUserId }),
   ]);
-  const summary = `memberships ${asMember.deletedCount + asOwner.deletedCount}, invitations ${invites.deletedCount}, preferences ${prefs.deletedCount}, notifications ${notes.deletedCount}, devices ${devices.deletedCount}`;
+  const summary = `memberships ${asMember.deletedCount + asOwner.deletedCount}, invitations ${invites.deletedCount}, preferences ${prefs.deletedCount}, notifications ${notes.deletedCount}, devices ${devices.deletedCount}, newsletter ${letters.deletedCount}`;
   await AuditEvent.create({ actorId: 'clerk', action: 'account.deleted', entity: 'account', entityId: clerkUserId, summary }).catch(() => {});
   return summary;
 }

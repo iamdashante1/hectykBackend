@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -29,6 +30,8 @@ export function createApp() {
   app.use(requestLog);
   app.use(cors({ origin: [env.APP_URL.replace(/\/$/, ''), ...env.CORS_ORIGINS], credentials: true }));
   // Webhooks need the raw body for signature checks, so they mount before the JSON parser.
+  // Pictures inside emails. Any mail app may load them, so they are public and not tied to our own site.
+  app.use('/email', express.static(fileURLToPath(new URL('../public/email', import.meta.url)), { maxAge: '30d', index: false, setHeaders: (res) => res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin') }));
   app.use('/api/webhooks', express.raw({ type: '*/*', limit: '256kb' }), webhooksRouter);
   app.use(express.json({ limit: '100kb' }));
   app.use('/api', rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false }));

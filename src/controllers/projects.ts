@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
+import { chooseNewsletter, newsletterChoice } from '../services/newsletter.js';
 import { canSeeProject, idParam, isStaff, limitedProjects, ownerOf, scopeUserId } from '../lib/access.js';
 import { Membership } from '../models/Team.js';
 import { pushToTeam, emailTeam } from '../services/teamNotify.js';
@@ -206,13 +207,23 @@ export const getStaffOnboarding: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
+/** The newsletter's email choice lives on the subscription, so the unsubscribe link and this switch are the same thing. */
+async function withNewsletter(id: string, doc: { toObject(): object } | null) {
+  const on = await newsletterChoice(id);
+  if (on === null) return doc;
+  const p = (doc?.toObject() ?? {}) as { emails?: object };
+  return { ...p, emails: { ...p.emails, newsletter: on } };
+}
+
 export const getPreferences: RequestHandler = async (req, res, next) => {
-  try { res.json({ data: await Preference.findOne({ clerkUserId: req.principal!.clerkUserId }) }); } catch (e) { next(e); }
+  try { res.json({ data: await withNewsletter(req.principal!.clerkUserId, await Preference.findOne({ clerkUserId: req.principal!.clerkUserId })) }); } catch (e) { next(e); }
 };
 
 export const putPreferences: RequestHandler = async (req, res, next) => {
   try {
-    const b = preferencesSchema.parse(req.body);
+    const b = preferencesSchema.parse(req.body), id = req.principal!.clerkUserId;
+    if (b.emails?.newsletter !== undefined && !(await chooseNewsletter(id, b.emails.newsletter))) throw new HttpError(422, 'no_address', 'We could not find your email address to send the newsletter to');
+    delete b.emails?.newsletter;
     // Dotted keys so a partial save of `emails` or `inbox` changes only the flags that were sent.
     const set: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(b)) {
@@ -220,6 +231,6 @@ export const putPreferences: RequestHandler = async (req, res, next) => {
       else set[k] = v;
     }
     const doc = await Preference.findOneAndUpdate({ clerkUserId: req.principal!.clerkUserId }, { $set: set }, { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true });
-    res.json({ data: doc });
+    res.json({ data: await withNewsletter(id, doc) });
   } catch (e) { next(e); }
 };

@@ -1,6 +1,6 @@
 import { LOCAL_PREFIX } from '../lib/links.js';
 import { Client } from '../models/Admin.js';
-import { getUserEmail, type UserSummary } from './identity.js';
+import { describeUsers, getUserEmail, type UserSummary } from './identity.js';
 
 export type ClientSummary = UserSummary & { local?: true; phone?: string; company?: string; notes?: string };
 
@@ -35,4 +35,10 @@ export async function contactEmail(clientId: string): Promise<string | null> {
     return (await Client.findById(oid).select('email').lean())?.email ?? null;
   }
   return getUserEmail(clientId);
+}
+
+/** What to call a client in an email: their first name. Null when we don't know one. */
+export async function contactFirstName(clientId: string): Promise<string | null> {
+  const c = clientId.startsWith(LOCAL_PREFIX) ? (await describeLocalClients([clientId]))[clientId] : (await describeUsers([clientId]))[clientId];
+  return c?.name.trim().split(/\s+/)[0] || null;
 }

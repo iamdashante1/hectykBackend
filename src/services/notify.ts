@@ -1,3 +1,4 @@
+import { HttpError } from '../lib/errors.js';
 import { EmailLog } from '../models/EmailLog.js';
 import { Preference } from '../models/Work.js';
 import { sendTemplate, type SendResult } from './email.js';
@@ -10,8 +11,9 @@ export type EmailCategory = 'updates' | 'meetings' | 'invoices';
  */
 export const OPTIONAL_TEMPLATES: Record<string, EmailCategory> = {
   'project-created': 'updates', status: 'updates', milestone: 'updates', action: 'updates', launched: 'updates',
-  handover: 'updates', file: 'updates', member: 'updates',
-  'meeting-confirm': 'meetings', 'meeting-cancel': 'meetings', 'meeting-reminder': 'meetings',
+  handover: 'updates', file: 'updates', member: 'updates', kickoff: 'updates', 'design-review': 'updates', 'design-approved': 'updates',
+  revision: 'updates', timeline: 'updates', 'final-review': 'updates', feedback: 'updates', 'thank-you': 'updates', renewal: 'invoices',
+  'meeting-confirm': 'meetings', 'meeting-moved': 'meetings', 'meeting-follow': 'meetings', 'meeting-cancel': 'meetings', 'meeting-reminder': 'meetings',
   'due-soon': 'invoices', overdue: 'invoices',
 };
 
@@ -44,6 +46,15 @@ export async function notify(opts: { to: string; template: string; data: Record<
   } catch (e) {
     return { status: 'failed', error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** For emails a person sends by pressing a button: they are told plainly when it didn't go. An opt-out is reported, not an error. */
+export function sentOrThrow(r: SendResult): { status: 'accepted' } | { status: 'opted_out' } {
+  if (r.status === 'accepted') return { status: 'accepted' };
+  if (r.status === 'failed') throw new HttpError(502, 'email_failed', 'The email could not be sent. Please try again.');
+  if (r.reason === 'already sent') throw new HttpError(409, 'already_sent', 'This email was already sent');
+  if (r.reason === 'opted out') return { status: 'opted_out' };
+  throw new HttpError(503, 'not_configured', 'Email is not set up on the server');
 }
 
 export const money = (minor: number, currency: string) =>

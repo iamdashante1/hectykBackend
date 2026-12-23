@@ -1,5 +1,6 @@
 import express, { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { getIssuePage } from '../controllers/newsletter.js';
 import * as c from '../controllers/public.js';
 import * as signing from '../controllers/signing.js';
 import * as proposals from '../controllers/proposals.js';
@@ -13,6 +14,7 @@ const unsubLimit = rateLimit({ windowMs: 60_000, limit: process.env.VITEST ? 100
 export const publicRouter = Router();
 publicRouter.post('/inquiries', formLimit, c.postInquiries);
 publicRouter.post('/newsletter', formLimit, c.postNewsletter);
+publicRouter.get('/newsletter/issues/:id', unsubLimit, getIssuePage);
 publicRouter.get('/newsletter/unsubscribe', unsubLimit, c.getNewsletterUnsubscribe);
 publicRouter.post('/newsletter/unsubscribe', unsubLimit, express.urlencoded({ extended: false, limit: '2kb' }), c.postNewsletterUnsubscribe);
 // Contract signing by link (controllers/signing.ts). GET only shows the page (mail scanners open links); POST signs.

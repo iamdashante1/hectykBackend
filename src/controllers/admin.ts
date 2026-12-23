@@ -15,13 +15,10 @@ import { Quote } from '../models/Quote.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 import { cloudinaryConfigured } from '../services/cloudinary.js';
 import { toSummary } from '../services/clients.js';
-import { NewsletterIssue, Subscriber } from '../models/Subscriber.js';
-import { deliverIssue, newsletterEmailReady, sendTest } from '../services/newsletter.js';
-import { getUserEmail } from '../services/identity.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Invoice } from '../models/Invoice.js';
 import { describeUsers, inviteUser } from '../services/identity.js';
-import { date, clientBody, noteBody, expenseBody, issueBody, taskBody, expoToken } from '../schemas/admin.js';
+import { date, clientBody, noteBody, expenseBody, taskBody, expoToken } from '../schemas/admin.js';
 
 /** Handlers for routes/admin.ts (wiring, paths and middleware live there). */
 
@@ -343,40 +340,6 @@ export const patchContractsById: RequestHandler = async (req, res, next) => {
     await c.save();
     await audit(req, 'contract.update', c.id, b.status ? `Contract "${c.title}" marked ${b.status}` : `Contract "${c.title}" edited`);
     res.json({ data: c });
-  } catch (e) { next(e); }
-};
-
-export const getNewsletter: RequestHandler = async (_req, res, next) => {
-  try {
-    const [subscribers, unsubscribed, recent, issues] = await Promise.all([
-      Subscriber.countDocuments({ status: { $ne: 'unsubscribed' } }), Subscriber.countDocuments({ status: 'unsubscribed' }),
-      Subscriber.find({ status: { $ne: 'unsubscribed' } }).sort({ createdAt: -1 }).limit(200).select('email createdAt'),
-      NewsletterIssue.find().sort({ createdAt: -1 }).limit(50),
-    ]);
-    res.json({ data: { subscribers, unsubscribed, recent, issues, emailReady: newsletterEmailReady() } });
-  } catch (e) { next(e); }
-};
-
-export const postNewsletterTest: RequestHandler = async (req, res, next) => {
-  try {
-    const b = issueBody.parse(req.body);
-    const to = await getUserEmail(me(req)) ?? env.EMAIL_REPLY_TO;
-    if (!to) throw new HttpError(422, 'no_address', 'We could not find your email address to send the test to');
-    const r = await sendTest(to, { ...b, ctaLabel: b.ctaLabel || undefined, ctaUrl: b.ctaUrl || undefined });
-    if (!r.ok) throw new HttpError(503, 'email_unavailable', r.error);
-    res.json({ data: { sentTo: to } });
-  } catch (e) { next(e); }
-};
-
-export const postNewsletterSend: RequestHandler = async (req, res, next) => {
-  try {
-    const b = issueBody.parse(req.body);
-    if (!newsletterEmailReady()) throw new HttpError(503, 'email_unavailable', 'Emails are not set up on the server');
-    if (await NewsletterIssue.exists({ status: 'sending' })) throw new HttpError(409, 'invalid_state', 'Another issue is still sending');
-    const issue = await NewsletterIssue.create({ ...b, ctaLabel: b.ctaLabel || undefined, ctaUrl: b.ctaUrl || undefined, createdBy: me(req) });
-    await audit(req, 'newsletter.send', issue.id, `Newsletter "${issue.subject}" sent`);
-    void deliverIssue(issue.id); // in the background; the app shows progress from GET /newsletter
-    res.status(202).json({ data: issue });
   } catch (e) { next(e); }
 };
 

@@ -3,6 +3,8 @@ import { verifyWebhook } from '@clerk/express/webhooks';
 import { env } from '../config/env.js';
 import { HttpError } from '../lib/errors.js';
 import { notify } from '../services/notify.js';
+import { sendClerkEmail } from '../services/clerkEmails.js';
+import { moveSubscription, subscribeAccount } from '../services/newsletter.js';
 import { forgetUser } from '../services/accounts.js';
 
 /** Handlers for routes/webhooks.ts (wiring, paths and middleware live there). */
@@ -18,7 +20,11 @@ export const postClerk: RequestHandler = async (req, res, next) => {
       const primary = u.email_addresses.find((e) => e.id === u.primary_email_address_id);
       // The template fires on "account created AND email verified": social sign-ups arrive verified, and email
       // sign-ups are verified by the code step before Clerk creates the user.
-      if (primary && primary.verification?.status === 'verified')
+      const verified = primary?.verification?.status === 'verified';
+      // Clients get the newsletter from the start and can turn it off (Settings, or any issue). Studio staff don't.
+      const role = (u.public_metadata as { role?: string } | null)?.role;
+      if (primary && verified && role !== 'admin' && role !== 'team') await subscribeAccount(u.id, primary.email_address);
+      if (primary && verified)
         await notify({
           to: primary.email_address,
           template: 'welcome',
@@ -26,7 +32,12 @@ export const postClerk: RequestHandler = async (req, res, next) => {
           dedupeKey: `welcome-${u.id}`,
         });
     }
-    // Names and emails are always read live from Clerk (services/identity.ts), so user.updated needs no local copy refreshed.
+    // Names and emails are always read live from Clerk (services/identity.ts), so user.updated only moves the newsletter subscription.
+    if (evt.type === 'user.updated') {
+      const p = evt.data.email_addresses.find((e) => e.id === evt.data.primary_email_address_id);
+      if (p?.verification?.status === 'verified') await moveSubscription(evt.data.id, p.email_address);
+    }
+    if (evt.type === 'email.created') await sendClerkEmail(evt.data);
     if (evt.type === 'user.deleted' && evt.data.id) await forgetUser(evt.data.id);
     res.status(204).end();
   } catch (e) { next(e); }

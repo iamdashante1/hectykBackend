@@ -1,8 +1,15 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import type { HydratedDocument, InferSchemaType } from 'mongoose';
 import { Resend } from 'resend';
 import { env } from '../config/env.js';
-import { NewsletterIssue, Subscriber } from '../models/Subscriber.js';
+import { renderEmail } from '../email/templates.js';
+import { apiUrl } from '../lib/tokens.js';
+import { Notification } from '../models/Desk.js';
+import { NEWSLETTER_HOSTS, NewsletterIssue, Subscriber } from '../models/Subscriber.js';
+import { Preference } from '../models/Work.js';
+import type { Draft } from '../schemas/admin.js';
 import { teamAddress } from './email.js';
+import { getUserEmail } from './identity.js';
 import { logger } from '../lib/logger.js';
 
 /**
@@ -24,54 +31,72 @@ export function unsubscribeTokenValid(id: string, token: unknown) {
 export const unsubscribeUrl = (subscriberId: string) =>
   `${(env.API_PUBLIC_URL ?? '').replace(/\/$/, '')}/api/newsletter/unsubscribe?s=${subscriberId}&t=${sign(subscriberId)}`;
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 export const paragraphs = (body: string) => body.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
 
-export interface IssueContent { subject: string; headline: string; body: string; ctaLabel?: string; ctaUrl?: string }
+export type IssueContent = Omit<Draft, 'audience'> & { number?: number | null; date?: Date };
+const NAME = (h: string) => h[0]!.toUpperCase() + h.slice(1);
+/** The mascots take turns when nobody was picked. */
+export const hostFor = (number: number) => NEWSLETTER_HOSTS[(number - 1) % NEWSLETTER_HOSTS.length]!;
 
-/** The email itself: same look as the rest of Hectyk's emails (ink header, white card, lime accent), table-based for email clients. */
-export function renderNewsletter(c: IssueContent, unsubUrl: string): { html: string; text: string } {
-  const F = "'Geist','Helvetica Neue',Helvetica,Arial,sans-serif";
-  const paras = paragraphs(c.body);
-  const cta = c.ctaLabel && c.ctaUrl ? `<tr><td style="padding:8px 0 4px;"><a href="${esc(c.ctaUrl)}" style="display:inline-block;background:#08090B;color:#F5F5F7;font-family:${F};font-size:15px;font-weight:600;text-decoration:none;border-radius:999px;padding:13px 22px;">${esc(c.ctaLabel)}</a></td></tr>` : '';
-  const contact = teamAddress();
-  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(c.subject)}</title></head>
-<body style="margin:0;padding:0;background:#F5F5F7;">
-<div style="display:none;max-height:0;overflow:hidden;">${esc(paras[0]?.slice(0, 140) ?? '')}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F5F7"><tr><td align="center" style="padding:24px 12px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
-<tr><td bgcolor="#08090B" style="border-radius:22px 22px 0 0;padding:28px 32px;font-family:${F};font-size:22px;font-weight:600;letter-spacing:-0.5px;color:#F5F5F7;">hectyk<span style="color:#C8F542;">.</span></td></tr>
-<tr><td bgcolor="#FFFFFF" style="border-radius:0 0 22px 22px;padding:32px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-<tr><td style="font-family:${F};font-size:13px;font-weight:600;color:#71717A;padding:0 0 10px;">Notes from the studio</td></tr>
-<tr><td style="font-family:${F};font-size:26px;line-height:32px;font-weight:600;letter-spacing:-0.6px;color:#08090B;padding:0 0 16px;">${esc(c.headline)}</td></tr>
-${paras.map((p) => `<tr><td style="font-family:${F};font-size:16px;line-height:26px;color:#3F3F46;padding:0 0 16px;">${esc(p).replace(/\n/g, '<br>')}</td></tr>`).join('')}
-${cta}
-</table></td></tr>
-<tr><td style="padding:22px 32px;font-family:${F};font-size:12px;line-height:18px;color:#71717A;">
-You’re receiving this because you subscribed to Hectyk’s newsletter on hectyk.com.<br>
-<a href="${esc(unsubUrl)}" style="color:#52525B;text-decoration:underline;">Unsubscribe</a>&nbsp;·&nbsp;<a href="${esc(env.APP_URL)}/legal/privacy" style="color:#52525B;text-decoration:underline;">Privacy Policy</a><br>
-Hectyk, Jamaica.${contact ? ` Questions? <a href="mailto:${esc(contact)}" style="color:#52525B;">${esc(contact)}</a>` : ''}
-</td></tr></table></td></tr></table></body></html>`;
-  const text = [`Notes from the studio`, '', c.headline, '', ...paras.flatMap((p) => [p, '']), ...(cta ? [`${c.ctaLabel}: ${c.ctaUrl}`, ''] : []), '---',
-    'You’re receiving this because you subscribed to Hectyk’s newsletter on hectyk.com.', `Unsubscribe: ${unsubUrl}`, 'Hectyk, Jamaica.'].join('\n');
-  return { html, text };
+export const SITE_REASON = 'You’re receiving this because you subscribed to Hectyk’s newsletter on hectyk.com.';
+export const ACCOUNT_REASON = 'You’re receiving this because you have a Hectyk client account. You can turn it off here, or in your account settings.';
+
+/**
+ * One issue as an email (design: email-templates/emails.js "newsletter"), or as the page behind "Read online" when there is
+ * no unsubscribe link to give. Sections the issue doesn't have are left out by the template.
+ */
+export function renderNewsletter(c: IssueContent, unsubUrl: string, opts: { viewUrl?: string; reason?: string } = {}) {
+  const data: Record<string, string> = {
+    issue_subject: c.subject ?? '', issue_headline: c.headline ?? '', issue_preview: c.preview || (paragraphs(c.body ?? '')[0] ?? '').replace(/^[#>] /, '').slice(0, 140),
+    unsubscribe_url: unsubUrl, view_url: opts.viewUrl ?? '', subscribed_why: unsubUrl ? opts.reason ?? SITE_REASON : '',
+    host_line: c.hostLine ?? '', tip_title: c.tipTitle ?? '', tip_intro: c.tipIntro ?? '', question: c.question ?? '', ask: c.ask ?? '', ps: c.ps ?? '',
+    read_more_label: c.ctaLabel ?? '', read_more_url: c.ctaUrl ?? '',
+  };
+  if (c.number) data.issue_label = `Issue ${c.number} · ${new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'America/Jamaica' }).format(c.date ?? new Date())}`;
+  if (c.host && c.hostLine) { data.host_name = NAME(c.host); data.host_url = apiUrl(`/email/host-${c.host}.png`) ?? ''; }
+  paragraphs(c.body ?? '').forEach((p, i) => {
+    const kind = p.startsWith('# ') ? 'heading' : p.startsWith('> ') ? 'quote' : '';
+    data[`body_${i + 1}`] = kind ? p.slice(2).trim() : p;
+    if (kind) data[`body_${i + 1}_is`] = kind;
+  });
+  c.tipSteps?.filter(Boolean).forEach((t, i) => { data[`tip_${i + 1}`] = t; });
+  paragraphs(c.answer ?? '').forEach((p, i) => { data[`answer_${i + 1}`] = p; });
+  c.links?.filter((l) => l.title && l.url).forEach((l, i) => { data[`read_${i + 1}_title`] = l.title; data[`read_${i + 1}_text`] = l.text; data[`read_${i + 1}_url`] = l.url; });
+  const count = [c.hostLine, c.body, c.tipIntro, ...(c.tipSteps ?? []), c.question, c.answer].join(' ').split(/\s+/).length;
+  if (count > 250) data.read_time = `${Math.round(count / 220)} minute read`;
+  return renderEmail('newsletter', data, { defaults: { privacy_url: `${env.APP_URL.replace(/\/$/, '')}/legal/privacy`, team_email: teamAddress() ?? '' }, allowHttp: env.NODE_ENV !== 'production' });
 }
 
-const message = (to: string, subscriberId: string, c: IssueContent) => {
+/** "Read online": public once an issue is sent. Before that only with the preview key, which staff get from the app. */
+const previewKey = (id: string) => createHmac('sha256', secret()).update(`preview:${id}`).digest('base64url').slice(0, 32);
+export const previewValid = (id: string, key: unknown) => { const a = Buffer.from(typeof key === 'string' ? key : ''), b = Buffer.from(previewKey(id)); return !!secret() && a.length === b.length && timingSafeEqual(a, b); };
+export const viewUrl = (id: string) => apiUrl(`/api/newsletter/issues/${id}`) ?? undefined;
+export const previewUrl = (id: string) => (apiUrl('') === null ? undefined : `${viewUrl(id)}?key=${previewKey(id)}`);
+
+type Issue = HydratedDocument<InferSchemaType<typeof NewsletterIssue.schema>>;
+const str = (v: string | null | undefined) => v ?? undefined;
+export const contentOf = (i: Issue): IssueContent => ({
+  subject: i.subject, headline: i.headline, body: i.body, preview: str(i.preview), ctaLabel: str(i.ctaLabel), ctaUrl: str(i.ctaUrl), host: i.host ?? undefined, hostLine: str(i.hostLine),
+  tipTitle: str(i.tipTitle), tipIntro: str(i.tipIntro), tipSteps: [...i.tipSteps], question: str(i.question), answer: str(i.answer),
+  links: i.links.map((l) => ({ title: l.title ?? '', text: l.text ?? '', url: l.url ?? '' })), ask: str(i.ask), ps: str(i.ps), number: i.number, date: i.sentAt ?? i.sendAt ?? undefined,
+});
+
+const message = (to: string, subscriberId: string, c: IssueContent, opts: { viewUrl?: string; reason?: string } = {}) => {
   const unsub = unsubscribeUrl(subscriberId);
-  const { html, text } = renderNewsletter(c, unsub);
+  const { subject, html, text } = renderNewsletter(c, unsub, opts);
   return {
-    from: env.EMAIL_FROM!, to, subject: c.subject, html, text, replyTo: teamAddress() ?? undefined,
+    from: env.EMAIL_FROM!, to, subject, html, text, replyTo: teamAddress() ?? undefined,
     headers: { 'List-Unsubscribe': `<${unsub}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
   };
 };
 
 export const WELCOME: IssueContent = {
   subject: 'You’re on the list',
-  headline: 'Thanks for subscribing.',
+  headline: 'Thanks for subscribing',
+  host: 'nimbus',
+  hostLine: 'Lovely to meet you. I look after the door here. Each issue has a different one of us in charge, so you’ll meet the others soon.',
   body: 'You’ll get occasional notes from the Hectyk studio: practical writing on design, performance and AI for growing businesses, and the odd look at what we’re building.\n\nWe only send something when it’s worth reading. You can unsubscribe any time with the link below.',
-  ctaLabel: 'Visit hectyk.com', ctaUrl: env.APP_URL,
+  ctaLabel: 'Visit hectyk.com', ctaUrl: env.APP_URL.startsWith('https://') ? env.APP_URL : 'https://hectyk.com',
 };
 
 /** Welcome email, once per subscription. Never throws. */
@@ -92,29 +117,111 @@ export async function sendTest(to: string, c: IssueContent) {
 }
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const STALLED_MS = 10 * 60_000;
 
-/** Sends an issue to every subscriber in batches of 100 (one Resend request each), recording the outcome. Runs in the background. */
+/** Whether another issue is being sent right now. One at a time, so two sends never compete for Resend's rate limit. */
+export const sendingNow = (except?: string) => NewsletterIssue.exists({ status: 'sending', ...(except ? { _id: { $ne: except } } : {}) });
+
+/** Takes an issue from draft, scheduled or failed to sending, once: two people (or two servers) can't both start it. */
+export async function startIssue(id: string, from: ('draft' | 'scheduled' | 'failed')[]) {
+  const number = (await NewsletterIssue.countDocuments({ status: 'sent' })) + 1;
+  const issue = await NewsletterIssue.findOneAndUpdate(
+    { _id: id, status: { $in: from } },
+    { $set: { status: 'sending', number, accepted: 0, failed: 0 }, $unset: { cursor: 1, sendAt: 1 } },
+    { returnDocument: 'after' },
+  );
+  if (issue && !issue.host) { issue.host = hostFor(number); await issue.save(); }
+  return issue;
+}
+
+const audienceFilter = (a: string | null | undefined) => ({ status: { $ne: 'unsubscribed' as const }, ...(a === 'clients' ? { clerkUserId: { $exists: true } } : a === 'readers' ? { clerkUserId: { $exists: false } } : {}) });
+export const audienceSizes = async () => {
+  const [all, clients] = await Promise.all([Subscriber.countDocuments(audienceFilter('all')), Subscriber.countDocuments(audienceFilter('clients'))]);
+  return { all, clients, readers: all - clients };
+};
+
+/**
+ * Sends an issue to its audience in batches of 100 (one Resend request each). Runs in the background and records how far it
+ * got after every batch, so a restart carries on after the last person handled (jobs/newsletterIssues.ts).
+ */
 export async function deliverIssue(issueId: string) {
-  const issue = await NewsletterIssue.findById(issueId);
+  const issue = await NewsletterIssue.findOne({ _id: issueId, status: 'sending' });
   if (!issue) return;
-  const content: IssueContent = { subject: issue.subject, headline: issue.headline, body: issue.body, ctaLabel: issue.ctaLabel ?? undefined, ctaUrl: issue.ctaUrl ?? undefined };
-  let accepted = 0, failed = 0;
+  const content = contentOf(issue), view = viewUrl(issueId), filter = audienceFilter(issue.audience);
+  let { accepted, failed } = issue, cursor = issue.cursor ?? undefined;
   try {
-    const subs = await Subscriber.find({ status: { $ne: 'unsubscribed' } }).select('email').lean();
-    issue.recipients = subs.length;
-    await issue.save();
-    for (let i = 0; i < subs.length; i += 100) {
-      const chunk = subs.slice(i, i + 100);
+    if (!cursor) await NewsletterIssue.updateOne({ _id: issueId }, { recipients: await Subscriber.countDocuments(filter) });
+    for (;;) {
+      const chunk = await Subscriber.find({ ...filter, ...(cursor ? { _id: { $gt: cursor } } : {}) }).sort({ _id: 1 }).limit(100).select('email clerkUserId').lean();
+      if (!chunk.length) break;
       try {
-        const { data, error } = await resend!.batch.send(chunk.map((s) => message(s.email, String(s._id), content)), { idempotencyKey: `newsletter-${issueId}-${i}` });
-        if (error) failed += chunk.length; else accepted += data?.data?.length ?? chunk.length;
-      } catch { failed += chunk.length; }
-      await NewsletterIssue.updateOne({ _id: issueId }, { accepted, failed });
-      if (i + 100 < subs.length) await pause(600); // stay under Resend's default 2 requests/second
+        const { data, error } = await resend!.batch.send(chunk.map((s) => message(s.email, String(s._id), content, { viewUrl: view, reason: s.clerkUserId ? ACCOUNT_REASON : undefined })), { idempotencyKey: `newsletter-${issueId}-${chunk[0]!._id}` });
+        if (error) { failed += chunk.length; logger.error({ source: 'newsletter', message: error.message }); } else accepted += data?.data?.length ?? chunk.length;
+      } catch (e) { failed += chunk.length; logger.error({ source: 'newsletter', message: e instanceof Error ? e.message : String(e) }); }
+      cursor = String(chunk.at(-1)!._id);
+      await NewsletterIssue.updateOne({ _id: issueId }, { accepted, failed, cursor });
+      if (chunk.length < 100) break;
+      await pause(600); // stay under Resend's default 2 requests/second
     }
-    await NewsletterIssue.updateOne({ _id: issueId }, { status: failed && !accepted ? 'failed' : 'sent', sentAt: new Date(), accepted, failed });
+    const status = failed && !accepted ? 'failed' : 'sent';
+    await NewsletterIssue.updateOne({ _id: issueId }, { status, ...(status === 'sent' ? { sentAt: new Date() } : {}), accepted, failed });
+    if (status === 'sent') await ringBells(issueId);
   } catch (e) {
     logger.error({ source: 'newsletter', message: e instanceof Error ? e.message : String(e) });
-    await NewsletterIssue.updateOne({ _id: issueId }, { status: 'failed', accepted, failed }).catch(() => {});
+    // Some copies are out: it counts as sent, so nobody can send it to the same people again.
+    await NewsletterIssue.updateOne({ _id: issueId }, { status: accepted ? 'sent' : 'failed', ...(accepted ? { sentAt: new Date() } : {}), accepted, failed }).catch(() => {});
   }
+}
+
+/** Tells portal accounts in the notification bell, except those who switched that off. Email off doesn't mean bell off. */
+async function ringBells(issueId: string) {
+  const issue = await NewsletterIssue.findOneAndUpdate({ _id: issueId, notifiedAt: { $exists: false }, audience: { $ne: 'readers' } }, { notifiedAt: new Date() });
+  if (!issue) return;
+  const people = await Subscriber.find({ clerkUserId: { $exists: true } }).select('clerkUserId').lean();
+  const off = new Set((await Preference.find({ 'inbox.newsletter': false }).select('clerkUserId').lean()).map((p) => p.clerkUserId));
+  const rows = people.filter((p) => !off.has(p.clerkUserId!)).map((p) => ({ clerkUserId: p.clerkUserId!, title: `New issue: ${issue.headline}`.slice(0, 200), body: 'Notes from the studio, our newsletter.', url: viewUrl(issueId) }));
+  if (rows.length) await Notification.insertMany(rows, { ordered: false });
+}
+
+/** Called by the job every minute: sends what is due, and picks up a send a restart interrupted. */
+export async function sendDueIssues(now = new Date()) {
+  const stuck = await NewsletterIssue.findOneAndUpdate({ status: 'sending', updatedAt: { $lt: new Date(now.getTime() - STALLED_MS) } }, { $set: { updatedAt: now } }, { timestamps: false });
+  if (stuck) { await deliverIssue(stuck.id); return `resumed "${stuck.subject}"`; }
+  if (await sendingNow()) return '';
+  const due = await NewsletterIssue.findOne({ status: 'scheduled', sendAt: { $lte: now } }).sort({ sendAt: 1 }).select('_id');
+  const issue = due && await startIssue(due.id, ['scheduled']);
+  if (!issue) return '';
+  await deliverIssue(issue.id);
+  return `sent "${issue.subject}"`;
+}
+
+// ---------- portal accounts ----------
+/** A new account gets the newsletter unless its address already said no. Never re-subscribes anyone. */
+export async function subscribeAccount(clerkUserId: string, email: string) {
+  const address = email.toLowerCase();
+  if (await Subscriber.exists({ clerkUserId })) return;
+  await Subscriber.updateOne({ email: address }, { $set: { clerkUserId }, $setOnInsert: { status: 'subscribed' } }, { upsert: true });
+}
+
+/** The person's email choice: true or false, or null when they were never asked and never subscribed. */
+export async function newsletterChoice(clerkUserId: string): Promise<boolean | null> {
+  const s = await Subscriber.findOne({ clerkUserId }).select('status').lean();
+  return s ? s.status !== 'unsubscribed' : null;
+}
+
+/** Settings → Notifications. False when they want it and we have no address to send it to. */
+export async function chooseNewsletter(clerkUserId: string, on: boolean): Promise<boolean> {
+  const set = on ? { $set: { status: 'subscribed' as const }, $unset: { unsubscribedAt: 1 as const } } : { $set: { status: 'unsubscribed' as const, unsubscribedAt: new Date() } };
+  if ((await Subscriber.updateOne({ clerkUserId }, set)).matchedCount) return true;
+  const email = await getUserEmail(clerkUserId);
+  if (!email) return !on;
+  await Subscriber.updateOne({ email: email.toLowerCase() }, { ...set, $set: { ...set.$set, clerkUserId } }, { upsert: true });
+  return true;
+}
+
+/** They changed their sign-in address: the newsletter follows, unless the new address has its own record. */
+export async function moveSubscription(clerkUserId: string, email: string) {
+  const address = email.toLowerCase();
+  if (await Subscriber.exists({ email: address })) return;
+  await Subscriber.updateOne({ clerkUserId, email: { $ne: address } }, { email: address });
 }

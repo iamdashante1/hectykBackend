@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EXPENSE_CATEGORIES, NOTE_KINDS } from '../models/Admin.js';
+import { AUDIENCES, NEWSLETTER_HOSTS } from '../models/Subscriber.js';
 
 /** Request validation for routes/admin.ts. */
 export const date = z.coerce.date();
@@ -20,10 +21,32 @@ export const expenseBody = z.object({
 });
 
 // ---------- newsletter ----------
-export const issueBody = z.object({
-  subject: z.string().trim().min(3).max(150), headline: z.string().trim().min(3).max(150), body: z.string().trim().min(20).max(10_000),
-  ctaLabel: z.string().trim().max(40).optional().or(z.literal('')), ctaUrl: z.string().trim().url().max(500).refine((u) => /^https:\/\//i.test(u), 'Must start with https://').optional().or(z.literal('')),
-}).refine((b) => !!b.ctaLabel === !!b.ctaUrl, 'Give the button both a label and a link, or neither');
+const words = (max: number) => z.string().trim().max(max).optional();
+const link = z.string().trim().max(500).refine((u) => !u || (/^https:\/\/[^\s"'<>]+$/i.test(u) && URL.canParse(u)), 'Links must start with https://');
+/** An issue as it is being written: anything can be missing. */
+export const draftBody = z.object({
+  subject: words(150), headline: words(150), body: words(20_000), preview: words(200),
+  ctaLabel: words(40), ctaUrl: link.optional(),
+  host: z.enum(NEWSLETTER_HOSTS).or(z.literal('')).optional(), hostLine: words(600),
+  tipTitle: words(120), tipIntro: words(400), tipSteps: z.array(z.string().trim().max(400)).max(8).optional(),
+  question: words(200), answer: words(4000),
+  links: z.array(z.object({ title: z.string().trim().max(120), text: z.string().trim().max(300).default(''), url: link })).max(5).optional(),
+  ask: words(200), ps: words(400), audience: z.enum(AUDIENCES).optional(),
+});
+export type Draft = z.infer<typeof draftBody>;
+/** An issue that can be sent. */
+export const issueBody = draftBody.superRefine((b, ctx) => {
+  const need = (ok: unknown, path: string, message: string) => { if (!ok) ctx.addIssue({ code: 'custom', path: [path], message }); };
+  need((b.subject?.length ?? 0) >= 3, 'subject', 'Add a subject line');
+  need((b.headline?.length ?? 0) >= 3, 'headline', 'Add a headline');
+  need((b.body?.length ?? 0) >= 20, 'body', 'Write at least a couple of sentences');
+  need((b.body ?? '').split(/\n\s*\n/).every((p) => p.length <= 4000), 'body', 'One paragraph is too long: add a blank line somewhere in it');
+  need(!!b.ctaLabel === !!b.ctaUrl, 'ctaUrl', 'Give the button both a label and a link, or neither');
+  need(!!b.tipTitle === !!b.tipSteps?.some(Boolean), 'tipTitle', 'Give the steps a title, and at least one step');
+  need(!!b.question === !!b.answer, 'answer', 'Give the question an answer, or leave both empty');
+  need((b.links ?? []).every((l) => !!l.title === !!l.url), 'links', 'Give each link a title and an address');
+});
+export const scheduleBody = z.object({ sendAt: date.refine((d) => d.getTime() > Date.now() + 60_000, 'Pick a time in the future').refine((d) => d.getTime() < Date.now() + 366 * 864e5, 'Pick a time within a year') });
 
 export const taskBody = z.object({
   title: z.string().trim().min(1).max(200), notes: z.string().trim().max(4000).optional(),

@@ -23,4 +23,5 @@ meetingsRouter.post('/', c.postMeetings);
 meetingsRouter.get('/', c.getMeetings);
 meetingsRouter.post('/schedule', requireRole('admin', 'team'), c.postMeetingsSchedule);
 meetingsRouter.post('/:id/confirm', requireRole('admin', 'team'), c.postMeetingsByIdConfirm);
+meetingsRouter.post('/:id/follow-up', requireRole('admin', 'team'), c.postMeetingsByIdFollowUp);
 meetingsRouter.post('/:id/cancel', c.postMeetingsByIdCancel);

@@ -11,6 +11,7 @@ import { formatRef, nextSeq } from '../models/Counter.js';
 import { Quote, type QuoteDoc } from '../models/Quote.js';
 import { day, notify } from '../services/notify.js';
 import { notifyStaff, pushNotification } from '../services/push.js';
+import { proposalAccepted } from '../services/projectEmails.js';
 import { currentOf, ensureVersions, jmd, latestSent, mirror, priceVersion, proposalTitle, renderProposalPdf, versionsOf, type Version } from '../services/proposals.js';
 import { acceptFormSchema, staffProposalSchema, versionSchema } from '../schemas/quotes.js';
 
@@ -237,6 +238,7 @@ export const postProposalAccept: RequestHandler = async (req, res, next) => {
     await done.save();
     await audit(req, 'quote.accept', done.id, `${done.number} version ${v.n} accepted online by ${b.data.typedName}`, `client:${done.contact?.email ?? 'unknown'}`);
     await notifyStaff({ title: `Proposal ${done.number} accepted`, body: `${b.data.typedName} accepted version ${v.n} (${jmd(v.oneTimeTotal)}).`, url: `/(app)/proposal/${done.id}` });
+    await proposalAccepted(done);
     sendPage(res, 200, { title: 'Accepted. Thank you.', body: `You accepted ${proposalTitle(done)} as ${b.data.typedName}. We’ll send the first invoice and next steps shortly.`, link: home });
   } catch (e) { next(e); }
 };

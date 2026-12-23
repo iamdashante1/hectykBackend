@@ -14,6 +14,7 @@ import { pushNotification } from '../services/push.js';
 import { teamAddress } from '../services/email.js';
 import { audit } from '../lib/audit.js';
 import { notifyStaff } from '../services/push.js';
+import { proposalAccepted } from '../services/projectEmails.js';
 import { requestSchema } from '../schemas/quotes.js';
 import { currentOf, ensureVersions, jmd, latestSent, mirror, versionsOf } from '../services/proposals.js';
 
@@ -110,6 +111,7 @@ export const patchByIdStatus: RequestHandler = async (req, res, next) => {
     }
     await q.save();
     await pushNotification(q.clerkUserId ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal' }, 'updates');
+    if (status === 'accepted') await proposalAccepted(q);
     await audit(req, 'quote.status', q.id, `${q.number} marked ${status}`);
     res.json({ data: q });
   } catch (e) { next(e); }

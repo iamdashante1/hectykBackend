@@ -83,10 +83,9 @@ export function renderEmail(
     const fill = (s: string) => s.replace(PLACEHOLDER, (_, k: string) => data[k] ?? data[k.toLowerCase()] ?? '');
     const subject = oneLine(fill(t.subject)).replace(/(\s*[·:|-]\s*)+$/, '');
     const body = HX.plain(t).split('\n').slice(1).join('\n'); // first line is the (upper-cased) subject
-    const text = (subject + '\n' + fill(body))
-      .split('\n')
-      .filter((l) => !/^[^:\n]{1,40}: *$/.test(l))
-      .join('\n')
+    // Drop "Label: {{x}}" lines whose value is empty. A sentence that happens to end in a colon stays.
+    const lines = body.split('\n').filter((l) => !/^[^:{\n]{1,40}:.*\{\{/.test(l) || !/^[^:\n]{1,40}: *$/.test(fill(l)));
+    const text = (subject + '\n' + fill(lines.join('\n')))
       .replace(/\n{3,}/g, '\n\n')
       .trim();
     return { subject, html, text };

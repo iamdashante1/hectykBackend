@@ -81,10 +81,12 @@ const preferenceSchema = new Schema(
       invoices: { type: Boolean, default: true },
     },
     // The same choices for the portal's notification bell (services/push.ts). Money and account-access notices ignore them.
+    // The newsletter's email choice isn't here: it is the person's Subscriber record, which the unsubscribe link changes too.
     inbox: {
       updates: { type: Boolean, default: true },
       meetings: { type: Boolean, default: true },
       invoices: { type: Boolean, default: true },
+      newsletter: { type: Boolean, default: true },
     },
   },
   { timestamps: true },

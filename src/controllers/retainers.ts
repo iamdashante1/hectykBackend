@@ -2,8 +2,9 @@ import type { RequestHandler } from 'express';
 import { idParam } from '../lib/access.js';
 import { audit } from '../lib/audit.js';
 import { HttpError, notFound } from '../lib/errors.js';
+import { day, money, notify, sentOrThrow } from '../services/notify.js';
 import { Invoice } from '../models/Invoice.js';
-import { Retainer, nextRun } from '../models/Retainer.js';
+import { Retainer, nextRun, period } from '../models/Retainer.js';
 import { retainerCreate, retainerPatch, retainerQuery } from '../schemas/retainers.js';
 
 /** Staff manage retainers (monthly billing). The job jobs/retainerInvoices.ts drafts the invoices. */
@@ -57,5 +58,20 @@ export const patchRetainer: RequestHandler = async (req, res, next) => {
     const what = b.status && b.status !== before ? { active: 'switched on', paused: 'paused', ended: 'ended' }[b.status] : 'edited';
     await audit(req, 'retainer.update', r.id, `Retainer "${r.title}" ${what}`);
     res.json({ data: r });
+  } catch (e) { next(e); }
+};
+
+/** Tells the client their plan renews soon. Staff send it, like the invoices: billing never writes to a client by itself. Once a month. */
+export const postRetainerRenewalNotice: RequestHandler = async (req, res, next) => {
+  try {
+    const r = await Retainer.findById(idParam(req));
+    if (!r) throw notFound('Retainer');
+    if (r.status !== 'active' || !r.nextRunAt) throw new HttpError(409, 'invalid_state', 'Only an active retainer renews');
+    const sent = sentOrThrow(await notify({
+      to: r.clientEmail, recipientId: r.clientId, template: 'renewal', dedupeKey: `renewal-${r.id}-${period(r.nextRunAt)}`,
+      data: { plan_name: r.title, renewal_date: day(r.nextRunAt), plan_amount: money(r.lines.reduce((s, l) => s + l.quantity * l.unitAmount, 0), r.currency) },
+    }));
+    await audit(req, 'retainer.notice', r.id, `Renewal notice for "${r.title}" sent to ${r.clientName}`);
+    res.status(201).json({ data: sent });
   } catch (e) { next(e); }
 };

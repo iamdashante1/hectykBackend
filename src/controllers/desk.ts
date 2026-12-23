@@ -5,11 +5,14 @@ import { idParam, isStaff, ownerOf, scopeUserId } from '../lib/access.js';
 import { Meeting, Notification, SupportRequest } from '../models/Desk.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
 import { getUserEmail } from '../services/identity.js';
-import { day, notify } from '../services/notify.js';
+import { day, notify, sentOrThrow } from '../services/notify.js';
+import { portalLink } from '../lib/links.js';
 import { audit } from '../lib/audit.js';
 import { notifyStaff, pushNotification, STAFF_INBOX } from '../services/push.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
 import { teamEvent } from '../services/teamEvents.js';
+
+const MEETING_KIND = { video: 'Video call', phone: 'Phone call', 'in-person': 'In person' } as const;
 
 /** Handlers for routes/desk.ts (wiring, paths and middleware live there). */
 /** Whose notifications a person sees: their own, plus the shared team inbox for staff. */
@@ -117,19 +120,45 @@ export const postMeetingsSchedule: RequestHandler = async (req, res, next) => {
 export const postMeetingsByIdConfirm: RequestHandler = async (req, res, next) => {
   try {
     const b = z.object({ startsAt: z.coerce.date().refine((d) => d.getTime() > Date.now(), 'Must be in the future'), durationMinutes: z.number().int().min(15).max(480), timezone: z.string().min(2).max(60) }).parse(req.body);
-    const m = await Meeting.findOneAndUpdate({ _id: idParam(req), status: { $ne: 'cancelled' } }, { status: 'confirmed', ...b }, { returnDocument: 'after' });
-    if (!m) throw notFound('Meeting');
-    const note = { title: `Meeting confirmed: ${m.title}`, url: '/portal/meetings' };
+    const was = await Meeting.findOneAndUpdate({ _id: idParam(req), status: { $ne: 'cancelled' } }, { status: 'confirmed', ...b }, { returnDocument: 'before' });
+    const m = was && await Meeting.findById(was._id);
+    if (!was || !m) throw notFound('Meeting');
+    // Already confirmed, and now at another time: the client hears that it moved, and from when.
+    const before = was.status === 'confirmed' && was.startsAt && was.startsAt.getTime() !== b.startsAt.getTime() ? was.startsAt : null;
+    const note = { title: `${before ? 'Meeting moved' : 'Meeting confirmed'}: ${m.title}`, url: '/portal/meetings' };
     await pushNotification(m.clerkUserId, note, 'meetings');
     await pushToTeam(m.clerkUserId, note, 'meetings');
-    await audit(req, 'meeting.confirm', m.id, `Meeting "${m.title}" confirmed`);
+    await audit(req, 'meeting.confirm', m.id, `Meeting "${m.title}" ${before ? 'moved' : 'confirmed'}`);
     const time = new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: b.timezone }).format(b.startsAt);
     const data = { meeting_title: m.title, meeting_date: new Intl.DateTimeFormat('en', { dateStyle: 'full', timeZone: b.timezone }).format(b.startsAt), meeting_time: time, timezone: b.timezone, duration: `${b.durationMinutes} minutes` };
+    if (before) {
+      const moved = { ...data, dashboard_url: portalLink('/meetings'), meeting_format: MEETING_KIND[m.kind], previous_meeting: `${new Intl.DateTimeFormat('en', { dateStyle: 'full', timeZone: b.timezone }).format(before)}, ${new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: b.timezone }).format(before)}` };
+      const movedKey = `meeting-moved-${m.id}-${m.updatedAt.getTime()}`; // it can move back and forth: each move is news
+      await notify({ to: m.email, recipientId: m.clerkUserId, template: 'meeting-moved', data: moved, dedupeKey: movedKey });
+      await emailTeam({ ownerId: m.clerkUserId, template: 'meeting-moved', data: moved, dedupeKey: movedKey, alreadySent: [m.email], includeOwner: true });
+      return void res.json({ data: m });
+    }
     const key = `meeting-confirm-${m.id}-${b.startsAt.getTime()}`;
     await notify({ to: m.email, recipientId: m.clerkUserId, template: 'meeting-confirm', data, dedupeKey: key });
     // The rest of the account (the owner too, when a member booked it) gets the same confirmation.
     await emailTeam({ ownerId: m.clerkUserId, template: 'meeting-confirm', data, dedupeKey: key, alreadySent: [m.email], includeOwner: true });
     res.json({ data: m });
+  } catch (e) { next(e); }
+};
+
+/** What was agreed, written by staff after the meeting. Once per meeting. */
+export const postMeetingsByIdFollowUp: RequestHandler = async (req, res, next) => {
+  try {
+    const { points } = z.object({ points: z.array(z.string().trim().min(1).max(300)).min(1).max(12) }).strict().parse(req.body);
+    const m = await Meeting.findById(idParam(req));
+    if (!m) throw notFound('Meeting');
+    if (m.status !== 'confirmed' || !m.startsAt || m.startsAt > new Date()) throw new HttpError(409, 'invalid_state', 'Notes can be sent once the meeting has happened');
+    const data = { meeting_title: m.title, ...Object.fromEntries(points.map((p, i) => [`point_${i + 1}`, p])) };
+    const key = `meeting-follow-${m.id}`;
+    const r = sentOrThrow(await notify({ to: m.email, recipientId: m.clerkUserId, template: 'meeting-follow', data, dedupeKey: key }));
+    await emailTeam({ ownerId: m.clerkUserId, template: 'meeting-follow', data, dedupeKey: key, alreadySent: [m.email], includeOwner: true });
+    await audit(req, 'meeting.follow_up', m.id, `Notes from "${m.title}" sent`);
+    res.status(201).json({ data: r });
   } catch (e) { next(e); }
 };
 

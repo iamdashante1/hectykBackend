@@ -23,7 +23,152 @@ const phaseSteps = (key: string | undefined): Block | null => {
   return ['steps', PHASES.map(([, label], i) => [label, i < at ? 'done' : i === at ? 'now' : 'next'])];
 };
 
+/** `point_1`, `point_2`… as a block's items: a list whose length only the data knows, still escaped like any other value. */
+const listOf = (d: Record<string, string>, key: string) => Object.keys(d).filter((k) => new RegExp(`^${key}_\\d+$`).test(k) && d[k]?.trim())
+  .sort((a, b) => Number(a.split('_').pop()) - Number(b.split('_').pop())).map((k) => `{{${k}}}`);
+
+/** Clerk signs people in with a code, not a link: the same email carries the code when there is one. */
+const withCode = (why: string): Override => (t, d) => (d.code ? {
+  ...t,
+  subject: '{{code}} is your Hectyk code',
+  pre: why,
+  req: ['code'],
+  opt: [],
+  blocks: [
+    ['eyebrow', why],
+    ['h1', '{{code}}'],
+    ['p', 'Type this code on the page where you asked for it. It works once and expires soon.'],
+    ['notice', 'If you didn’t ask for this, you can ignore this email. Never give this code to anyone: Hectyk will never ask you for it.'],
+  ],
+} : t);
+
 export const OVERRIDES: Record<string, Override> = {
+  verify: withCode('Confirm it’s you'),
+  reset: withCode('Reset your password'),
+  // Clerk doesn't always know a first name, and "Hi ," reads badly.
+  'pw-changed': (t) => ({ ...t, opt: [], blocks: t.blocks.map((b) => (b[0] === 'p' ? ['p', 'The password for your Hectyk account was changed.'] : b[0] === 'panel' ? ['panel', [['When', '{{event_date}}']]] : b)) }),
+  // Below: designs whose lists, reasons and names were sample copy. Staff type the real ones when they send.
+  kickoff: (t, d) => ({
+    ...t,
+    pre: 'We start on {{start_date}}.',
+    req: ['project_name', 'start_date', 'project_url'],
+    opt: ['proposal_ref', 'next_milestone'],
+    blocks: [
+      ['eyebrow', 'Kickoff'],
+      ['h1', 'We start on {{start_date}}'],
+      ['panel', [['Project', '{{project_name}}'], ['Proposal', '{{proposal_ref}}'], ['Next milestone', '{{next_milestone}}']]],
+      ...(listOf(d, 'need').length ? [['p', 'To get going, we’ll need:'], ['bullets', listOf(d, 'need')]] : []),
+      ['cta', 'View project', 'project_url'],
+    ],
+  }),
+  'design-review': (t) => ({
+    ...t,
+    pre: '{{deliverable_name}} is ready. Tell us what you think.',
+    req: ['project_name', 'deliverable_name', 'review_url'],
+    blocks: [
+      ['eyebrow', '{{project_name}}'],
+      ['h1', '{{deliverable_name}} is ready for review'],
+      ['p', 'This is a preview, not the live website. Look at the layout, the order of the content and the pictures.'],
+      ['panel', [['For review', '{{deliverable_name}}'], ['Status', { badge: 'Awaiting review', tone: 'warn' }], ['Review by', '{{review_deadline}}']]],
+      ['p', 'Happy with it, or want changes? Reply to this email and tell us.'],
+      ['cta', 'See the preview', 'review_url'],
+    ],
+  }),
+  'design-approved': (t) => ({
+    ...t,
+    pre: 'Your approval is recorded.',
+    req: ['project_name', 'deliverable_name', 'approved_by', 'approval_date', 'project_url'],
+    opt: ['next_phase'],
+    blocks: [
+      ['badgeRow', 'Approved', 'ok'],
+      ['h1', 'Thanks for approving {{deliverable_name}}'],
+      ['panel', [['Project', '{{project_name}}'], ['Approved by', '{{approved_by}}'], ['Date', '{{approval_date}}'], ['Next', '{{next_phase}}']]],
+      ['p', 'Didn’t approve this, or changed your mind? Reply straight away.'],
+      ['cta', 'View project', 'project_url'],
+    ],
+  }),
+  revision: (t) => ({
+    ...t,
+    req: ['project_name', 'revision_ref', 'deliverable_name', 'revision_summary', 'project_url'],
+    blocks: [
+      ['eyebrow', '{{project_name}}'],
+      ['h1', 'We’ve got your changes'],
+      ['panel', [['Reference', '{{revision_ref}}'], ['For', '{{deliverable_name}}'], ['Changes', '{{revision_summary}}']]],
+      ['p', 'We’ll let you know when the next version is ready. If we’ve missed something, reply to this email.'],
+      ['cta', 'View project', 'project_url'],
+    ],
+  }),
+  timeline: (t) => ({
+    ...t,
+    pre: '{{date_name}} moves to {{updated_date}}.',
+    req: ['project_name', 'date_name', 'previous_date', 'updated_date', 'project_url'],
+    opt: ['change_reason'],
+    blocks: [
+      ['eyebrow', '{{project_name}}'],
+      ['h1', '{{date_name}} moves to {{updated_date}}'],
+      ['panel', [['Was', '{{previous_date}}'], ['Now', '{{updated_date}}'], ['Reason', '{{change_reason}}']]],
+      ['cta', 'View project', 'project_url'],
+    ],
+  }),
+  // No join link is stored for meetings, so the button opens the Meetings page.
+  'meeting-moved': (t) => ({
+    ...t,
+    opt: ['meeting_format'],
+    blocks: [
+      ['eyebrow', 'New time'],
+      ['h1', '{{meeting_title}} has a new time'],
+      ['panel', [['Was', '{{previous_meeting}}'], ['Now', '{{meeting_date}}, {{meeting_time}} ({{timezone}})'], ['Where', '{{meeting_format}}']]],
+      ['cta', 'View meeting', 'dashboard_url'],
+      ['small', 'Can’t make it? Reply to this email.'],
+    ],
+  }),
+  'meeting-follow': (t, d) => ({
+    ...t,
+    pre: 'What we agreed.',
+    req: ['meeting_title', 'point_1'],
+    opt: [],
+    blocks: [
+      ['eyebrow', 'Follow-up'],
+      ['h1', 'Thanks for your time'],
+      ['p', 'Here’s what we agreed in {{meeting_title}}:'],
+      ['bullets', listOf(d, 'point')],
+      ['p', 'Something missing or not right? Reply to this email.'],
+    ],
+  }),
+  'proposal-accepted': (t) => ({
+    ...t,
+    subject: 'Accepted: {{project_name}}',
+    pre: 'Your first invoice and next steps are on the way.',
+    blocks: [
+      ['badgeRow', 'Accepted', 'ok'],
+      ['h1', 'You’re all set'],
+      ['p', 'Proposal {{proposal_ref}} for {{project_name}} is accepted. We’ll send the first invoice and next steps shortly.'],
+      ['steps', [['Proposal accepted', 'done'], ['First invoice', 'now'], ['Kickoff', 'next']]],
+      ['small', 'Questions? Reply to this email.'],
+    ],
+  }),
+  renewal: (t) => ({
+    ...t,
+    pre: '{{plan_amount}} a month.',
+    blocks: [
+      ['eyebrow', 'Monthly plan'],
+      ['h1', '{{plan_name}} renews {{renewal_date}}'],
+      ['panel', [['Plan', '{{plan_name}}'], ['Amount', '{{plan_amount}} a month'], ['Renews', '{{renewal_date}}']]],
+      ['p', 'You don’t need to do anything now. We’ll send the invoice when it’s due.'],
+      ['small', 'Want to change or stop it? Reply to this email.'],
+    ],
+  }),
+  maintenance: (t) => ({
+    ...t,
+    req: ['maintenance_window', 'maintenance_impact'],
+    opt: ['live_url'],
+    blocks: [
+      ['badgeRow', 'Planned maintenance', 'neutral'],
+      ['h1', 'We’re working on your website'],
+      ['panel', [['When', '{{maintenance_window}}'], ['Website', '{{live_url}}'], ['What to expect', '{{maintenance_impact}}']]],
+      ['small', 'Is this a bad time for you? Reply to this email and we’ll move it.'],
+    ],
+  }),
   status: (t, d) => ({
     ...t,
     pre: '{{project_name}} is now in {{current_status}}.',
@@ -76,10 +221,35 @@ export const OVERRIDES: Record<string, Override> = {
   }),
   // Meetings have no join link stored; the button opens the portal's Meetings page instead of an empty "Join meeting".
   'meeting-reminder': (t) => ({ ...t, blocks: t.blocks.map((b) => (b[0] === 'cta' ? ['cta', 'View meeting', 'dashboard_url'] : b)) }),
-  // Our invitations don't expire; they're accepted by signing in with the invited address.
-  invite: (t) => ({
+  // The designed copy is sample text ("You're now an Owner"). Used for team access changes: removed from a team,
+  // invoice access given or taken away.
+  permission: (t) => ({
     ...t,
-    blocks: t.blocks.map((b) => (b[0] === 'small' ? ['small', 'Sign in or create an account with this email address to accept.'] : b)),
+    req: ['organization_name', 'access_title', 'access_note'],
+    opt: [],
+    pre: '{{access_title}}',
+    blocks: [
+      ['eyebrow', 'Access change'],
+      ['h1', '{{access_title}}'],
+      ['p', '{{access_note}}'],
+      ['cta', 'Open your portal', 'dashboard_url'],
+    ],
+  }),
+  // The designed lines ("Discovery and strategy… Included") were sample copy. The real lines are on the proposal page and
+  // in its PDF; the email states the total and links straight to the proposal (proposal_url, a single-use review link).
+  proposal: (t) => ({
+    ...t,
+    req: ['proposal_ref', 'project_name', 'proposal_total', 'currency', 'proposal_url'],
+    opt: ['proposal_expires'],
+    blocks: [
+      ['eyebrow', 'Proposal {{proposal_ref}}'],
+      ['h1', 'Your proposal for {{project_name}} is ready'],
+      ['p', 'It lists what’s included and what it costs. Nothing starts until you accept it, which you can do on the same page.'],
+      ['panel', [['Total', '{{proposal_total}} {{currency}}'], ['Valid until', '{{proposal_expires}}']]],
+      ['cta', 'Review proposal', 'proposal_url'],
+      ['small', 'Questions or changes? Reply to this email.'],
+      ['fallback', 'proposal_url'],
+    ],
   }),
 };
 

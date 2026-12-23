@@ -2,6 +2,7 @@ import { Resend } from 'resend';
 import { env } from '../config/env.js';
 import { EmailDataError, renderEmail } from '../email/templates.js';
 import { portalLink } from '../lib/links.js';
+import { apiUrl } from '../lib/tokens.js';
 
 export type SendResult =
   | { status: 'accepted'; providerId: string }
@@ -23,6 +24,8 @@ const defaults = (): Record<string, string> => ({
   terms_url: `${env.APP_URL.replace(/\/$/, '')}/legal/terms`,
   // "Open in admin" / "Admin dashboard": the staff area unless a separate admin app is configured.
   admin_url: env.ADMIN_URL ?? portalLink('/staff'),
+  // The group photo in the thank-you email. Without a public API address it is left out, never a broken picture.
+  photo_url: apiUrl('/email/crew-hug.jpg') ?? '',
   ...(teamAddress() ? { team_email: teamAddress()! } : {}),
 });
 
@@ -40,15 +43,23 @@ export async function sendTemplate(opts: {
   idempotencyKey?: string;
 }): Promise<SendResult> {
   if (!resend || !env.EMAIL_FROM) return { status: 'skipped', reason: 'RESEND_API_KEY or EMAIL_FROM not configured' };
-  let email;
+  let email: Content;
   try {
     email = renderEmail(opts.template, opts.data, { defaults: defaults(), allowHttp: env.NODE_ENV !== 'production' });
   } catch (e) {
     return { status: 'failed', error: e instanceof EmailDataError ? e.message : 'template render error' };
   }
+  return deliver({ ...opts, ...email });
+}
+
+interface Content { subject: string; html: string; text: string }
+/** Sends finished words as they are. Only for mail another service wrote for us (Clerk's); everything of ours is a template. */
+export async function deliver(opts: Content & { to: string; replyTo?: string; idempotencyKey?: string }): Promise<SendResult> {
+  if (!resend || !env.EMAIL_FROM) return { status: 'skipped', reason: 'RESEND_API_KEY or EMAIL_FROM not configured' };
   try {
     const { data, error } = await resend.emails.send(
-      { from: env.EMAIL_FROM, to: opts.to, subject: email.subject, html: email.html, text: email.text, replyTo: opts.replyTo },
+      // Emails say "reply to this email", so replies go to the inbox the team reads.
+      { from: env.EMAIL_FROM, to: opts.to, subject: opts.subject, html: opts.html, text: opts.text, replyTo: opts.replyTo ?? env.EMAIL_REPLY_TO },
       opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : undefined,
     );
     if (error || !data) return { status: 'failed', error: error?.message ?? 'unknown Resend error' };
