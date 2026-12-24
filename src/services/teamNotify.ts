@@ -1,3 +1,4 @@
+import type { Sender } from '../schemas/projectEmails.js';
 import { logger } from '../lib/logger.js';
 import { Membership } from '../models/Team.js';
 import { contactEmail } from './clients.js';
@@ -41,7 +42,7 @@ export async function pushToTeam(ownerId: string | undefined | null, note: { tit
  */
 export async function emailTeam(opts: Scope & {
   ownerId: string | undefined | null; template: string; data: Record<string, string>; dedupeKey: string;
-  alreadySent?: (string | null | undefined)[]; includeOwner?: boolean;
+  alreadySent?: (string | null | undefined)[]; includeOwner?: boolean; sender?: Sender;
 }) {
   const { ownerId } = opts;
   if (!ownerId) return;
@@ -52,7 +53,7 @@ export async function emailTeam(opts: Scope & {
     for (const p of people) {
       if (!p.email || sent.has(p.email.toLowerCase())) continue;
       sent.add(p.email.toLowerCase());
-      await notify({ to: p.email, recipientId: p.id, template: opts.template, data: opts.data, dedupeKey: `${opts.dedupeKey}:${p.id}` });
+      await notify({ to: p.email, recipientId: p.id, template: opts.template, data: opts.data, dedupeKey: `${opts.dedupeKey}:${p.id}`, sender: opts.sender });
     }
   } catch (e) { log(e); }
 }

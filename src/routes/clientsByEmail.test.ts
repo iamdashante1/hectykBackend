@@ -29,10 +29,10 @@ vi.mock('../middleware/auth.js', async () => {
 });
 const alerts: { title: string; body?: string }[] = [], bells: string[] = [];
 vi.mock('../services/push.js', async (orig) => ({ ...(await orig<object>()), notifyStaff: async (n: { title: string; body?: string }) => { alerts.push(n); }, pushNotification: async (id: string) => { bells.push(id); } }));
-const sent: { to: string; template: string; subject: string; html: string; text: string }[] = [];
+const sent: { sender?: string; to: string; template: string; subject: string; html: string; text: string }[] = [];
 vi.mock('../services/email.js', async (orig) => {
   const { renderEmail } = await import('../email/templates.js');
-  return { ...(await orig<object>()), sendTemplate: async (o: { to: string; template: string; data: Record<string, string> }) => { sent.push({ to: o.to, template: o.template, ...renderEmail(o.template, o.data, { defaults: { privacy_url: 'https://app.test/p', team_email: 'team@app.test' }, allowHttp: true }) }); return { status: 'accepted', providerId: 'x' }; } };
+  return { ...(await orig<object>()), sendTemplate: async (o: { sender?: string; to: string; template: string; data: Record<string, string> }) => { sent.push({ sender: o.sender, to: o.to, template: o.template, ...renderEmail(o.template, o.data, { defaults: { privacy_url: 'https://app.test/p', team_email: 'team@app.test' }, allowHttp: true }) }); return { status: 'accepted', providerId: 'x' }; } };
 });
 
 let mongod: MongoMemoryServer; let app: import('express').Express;
@@ -129,6 +129,16 @@ describe('an email to a chosen address', () => {
     expect((await send({ ...thanks, to: 'k@else.co', name: undefined })).body.error.code).toBe('no_client_name');
     for (const b of [{ ...thanks, projectName: undefined }, { ...thanks, to: 'nope' }, { ...thanks, mail: { template: 'project-id' } }, { ...thanks, mail: { template: 'timeline', previousDate: '2027-01-01', updatedDate: '2027-02-01' } }]) expect((await send(b)).status).toBe(422);
     expect((await request(app).post('/api/staff/emails/send').set({ 'x-id': 'someone' }).send(thanks)).status).toBe(403);
+  });
+  it('comes from the address staff pick, and only from ours', async () => {
+    const mail = { template: 'final-review', stagingUrl: 'https://pick.example' };
+    for (const sender of ['dashante', 'support', undefined]) expect((await send({ to: `${sender}@pick.co`, projectName: 'P', mail, sender })).status).toBe(201);
+    expect(sent.map((s) => s.sender)).toEqual(['dashante', 'support', undefined]);
+    expect((await send({ to: 'x@pick.co', projectName: 'P', mail, sender: 'ceo@bank.example' })).status).toBe(422);
+    const c = await add('pick'), p = (await site(c.id)).body.data._id;
+    expect((await post(`/api/projects/${p}/emails`, { ...mail, sender: 'dashante' })).status).toBe(201);
+    expect((await post(`/api/projects/${p}/emails`, { ...mail, sender: 'nope' })).status).toBe(422);
+    expect(sent.at(-1)).toMatchObject({ to: 'pick@x.co', sender: 'dashante' });
   });
   it('reads right without a project: no empty links or gaps', async () => {
     const mails = [{ template: 'maintenance', startsAt: '2027-01-01T10:00:00Z', endsAt: '2027-01-01T11:00:00Z' }, { template: 'final-review', stagingUrl: 'https://s.example' }];

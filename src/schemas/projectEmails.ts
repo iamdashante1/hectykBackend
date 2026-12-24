@@ -21,13 +21,17 @@ export const projectEmailSchema = z.discriminatedUnion('template', [
   if (v.template === 'maintenance' && v.endsAt <= v.startsAt) ctx.addIssue({ code: 'custom', path: ['endsAt'], message: 'Must end after it starts' });
 });
 
+/** Which of our addresses staff want it to come from. Never free text. Left out: the email's usual one. */
+export const senderSchema = z.enum(['support', 'dashante']).optional();
+export type Sender = NonNullable<z.infer<typeof senderSchema>>;
+
 /** These link to one project's page, or carry its ID, so they can't be sent without choosing the project. */
 export const NEEDS_PROJECT = new Set<string>(['kickoff', 'design-review', 'design-approved', 'revision', 'timeline', 'project-id']);
 /** POST /staff/emails/send: any of them to a chosen address, for a client's project or for someone who isn't in the app at all. */
 export const directEmailSchema = z.object({
   to: z.string().trim().toLowerCase().email().max(254), mail: projectEmailSchema,
   clientId: z.string().min(1).max(100).optional(), projectId: z.string().regex(/^[a-f0-9]{24}$/i).optional(),
-  name: short.optional(), projectName: short.optional(), liveUrl: https.optional(),
+  name: short.optional(), projectName: short.optional(), liveUrl: https.optional(), sender: senderSchema,
 }).strict().superRefine((v, ctx) => {
   if (v.projectId) return;
   if (NEEDS_PROJECT.has(v.mail.template)) ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'Choose the project this email is about' });

@@ -1,6 +1,7 @@
 import { Resend } from 'resend';
 import { env } from '../config/env.js';
 import { EmailDataError, renderEmail } from '../email/templates.js';
+import type { Sender } from '../schemas/projectEmails.js';
 import { portalLink } from '../lib/links.js';
 import { apiUrl } from '../lib/tokens.js';
 
@@ -43,6 +44,8 @@ export async function sendTemplate(opts: {
   template: string;
   data: Record<string, string>;
   replyTo?: string;
+  /** Which of our addresses. Left out: the template's usual one. */
+  sender?: Sender;
   /** Same key => Resend de-duplicates retries, so one event never sends twice. */
   idempotencyKey?: string;
   /** Set when the caller keeps an EmailLog row: delivery events then know there is one to update. */
@@ -55,7 +58,8 @@ export async function sendTemplate(opts: {
   } catch (e) {
     return { status: 'failed', error: e instanceof EmailDataError ? e.message : 'template render error' };
   }
-  return deliver({ ...(PERSONAL.has(opts.template) ? { from: FROM_DASHANTE, replyTo: FROM_DASHANTE } : {}), ...opts, ...email });
+  const { sender = PERSONAL.has(opts.template) ? 'dashante' : 'support', ...rest } = opts;
+  return deliver({ ...(sender === 'dashante' ? { from: FROM_DASHANTE, replyTo: FROM_DASHANTE } : {}), ...rest, ...email });
 }
 
 interface Content { subject: string; html: string; text: string }

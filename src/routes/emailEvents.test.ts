@@ -113,6 +113,11 @@ describe('who emails come from', () => {
     await notify({ to: 'ann@example.com', template: 'thank-you', dedupeKey: 'ty', data: { client_name: 'Ann', project_name: 'Site', client_url: 'https://ann.example.com', live_url: 'https://ann.example.com', site_url: 'https://ann.example.com' } });
     expect(mails.map((m) => [m.from, m.replyTo])).toEqual([['Hectyk <support@hectyk.com>', 'support@hectyk.com'], ['Dashante at Hectyk <dashante@hectyk.com>', 'Dashante at Hectyk <dashante@hectyk.com>']]);
   });
+  it('can be chosen for one email, replies included', async () => {
+    const data = { project_name: 'Site', staging_url: 'https://s.example.com', client_name: 'Ann', live_url: 'https://ann.example.com' };
+    await notify({ to: 'ann@example.com', template: 'final-review', dedupeKey: 'f1', sender: 'dashante', data }); await notify({ to: 'ann@example.com', template: 'thank-you', dedupeKey: 't2', sender: 'support', data });
+    expect(mails.map((m) => [m.from, m.replyTo])).toEqual([['Dashante at Hectyk <dashante@hectyk.com>', 'Dashante at Hectyk <dashante@hectyk.com>'], ['Hectyk <support@hectyk.com>', 'support@hectyk.com']]);
+  });
 });
 
 describe('the emails screen', () => {

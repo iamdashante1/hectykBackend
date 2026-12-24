@@ -6,7 +6,7 @@ import { formatRef, nextSeq } from '../models/Counter.js';
 import { EmailLog } from '../models/EmailLog.js';
 import { Handover } from '../models/Handover.js';
 import { Quote, type QuoteDoc } from '../models/Quote.js';
-import type { ProjectEmail } from '../schemas/projectEmails.js';
+import type { ProjectEmail, Sender } from '../schemas/projectEmails.js';
 import { contactEmail, contactFirstName } from './clients.js';
 import { day, notify, sentOrThrow } from './notify.js';
 import { ensureCodes } from './projectClaims.js';
@@ -75,19 +75,19 @@ async function compose(p: ProjectLike, b: ProjectEmail, direct?: Direct): Promis
  * their email choices: anywhere else, it is just that one email.
  * The same words never go twice; a thank you goes once per project. A project ID can be asked for again, an hour later.
  */
-export async function sendProjectEmail(p: ProjectLike, b: ProjectEmail, direct?: Direct) {
+export async function sendProjectEmail(p: ProjectLike, b: ProjectEmail, direct?: Direct, sender?: Sender) {
   const known = p.clerkUserId ? await contactEmail(p.clerkUserId) : null, to = direct?.to ?? known;
   if (!to) throw new HttpError(422, 'no_client_email', 'This client has no email address');
   const own = !!known && to.toLowerCase() === known.toLowerCase();
   const key = `${p.id ? projectMailKey(p.id) : 'direct-mail-'}${b.template}-${createHash('sha256').update(JSON.stringify(own && p.id ? b : [b, to.toLowerCase(), p.name])).digest('hex').slice(0, 16)}${b.template === 'project-id' ? `-${Math.floor(Date.now() / 3_600_000)}` : ''}`;
   if (await EmailLog.exists({ dedupeKey: key, status: 'accepted' })) throw new HttpError(409, 'already_sent', b.template === 'project-id' ? 'You sent this within the last hour. Ask them to check their spam folder' : 'This email was already sent');
   const { data, note } = await compose(p, b, direct);
-  const result = sentOrThrow(await notify({ to, recipientId: own ? p.clerkUserId : undefined, template: b.template, data, dedupeKey: key }));
+  const result = sentOrThrow(await notify({ to, recipientId: own ? p.clerkUserId : undefined, template: b.template, data, dedupeKey: key, sender }));
   if (note && own && p.id) {
     const bell = { title: note.slice(0, 200), url: `/portal/projects/${p.id}` };
     await pushNotification(p.clerkUserId, bell, 'updates');
     await pushToTeam(p.clerkUserId, bell, 'updates', { projectId: p.id });
-    await emailTeam({ ownerId: p.clerkUserId, template: b.template, data, dedupeKey: key, projectId: p.id, alreadySent: [to] });
+    await emailTeam({ ownerId: p.clerkUserId, template: b.template, data, dedupeKey: key, projectId: p.id, alreadySent: [to], sender });
   }
   return result;
 }
