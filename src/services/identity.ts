@@ -17,6 +17,13 @@ export async function getUserEmail(clerkUserId: string): Promise<string | null> 
   }
 }
 
+/** Whether the account has proved this address is theirs. Anything handed over because of an email must ask this first. */
+export async function hasVerifiedEmail(clerkUserId: string, email: string): Promise<boolean> {
+  if (!clerkConfigured) return false;
+  const u = await clerkClient.users.getUser(clerkUserId);
+  return u.emailAddresses.some((e) => e.emailAddress.toLowerCase() === email.toLowerCase() && e.verification?.status === 'verified');
+}
+
 /** imageUrl, phone, jobTitle and company are only present when the person added them in Settings → Profile. */
 export interface UserSummary { id: string; name: string; email: string; imageUrl?: string; phone?: string; jobTitle?: string; company?: string }
 /** The optional profile fields the portal saves on the user's own (user-editable) metadata: shown to staff, never trusted for access. */

@@ -15,7 +15,7 @@ import { Invoice } from '../models/Invoice.js';
 import { describeUsers, inviteUser } from '../services/identity.js';
 import { date, clientBody, noteBody, expenseBody, taskBody, expoToken } from '../schemas/admin.js';
 import { refuseStaff } from '../services/staffAccounts.js';
-import { moveRecords } from '../services/projectClaims.js';
+import { linkExistingAccount, moveRecords } from '../services/projectClaims.js';
 
 /** Handlers for routes/admin.ts (wiring, paths and middleware live there). */
 
@@ -119,6 +119,12 @@ export const getConfig: RequestHandler = (_req, res) => {
   } });
 };
 
+/** A saved client. If their email already has an account, the two are linked and the account is what comes back. */
+const savedClient = async (req: Request, c: Parameters<typeof toSummary>[0]) => {
+  const account = await linkExistingAccount(req, c.email);
+  return account ? { ...toSummary(c), id: account, local: undefined, linkedTo: account } : toSummary(c);
+};
+
 // A client without a portal account: for pitches, or anyone while the portal is offline.
 export const postClients: RequestHandler = async (req, res, next) => {
   try {
@@ -126,7 +132,7 @@ export const postClients: RequestHandler = async (req, res, next) => {
     if (b.email && await Client.exists({ email: b.email.toLowerCase(), linkedTo: { $exists: false } })) throw new HttpError(409, 'duplicate', 'A client with that email already exists');
     const c = await Client.create({ ...b, email: b.email || undefined, createdBy: me(req) });
     await audit(req, 'client.create', `${LOCAL_PREFIX}${c.id}`, `Client ${c.name} added`);
-    res.status(201).json({ data: toSummary(c) });
+    res.status(201).json({ data: await savedClient(req, c) });
   } catch (e) { next(e); }
 };
 
@@ -141,7 +147,9 @@ export const getClientsById: RequestHandler = async (req, res, next) => {
     }
     const found = (await describeUsers([id]))[id];
     if (!found) throw notFound('Client');
-    res.json({ data: found });
+    // What we wrote down before they had an account still counts, until they fill in their own.
+    const before = await Client.findOne({ linkedTo: id }).select('phone company notes').lean();
+    res.json({ data: { ...Object.fromEntries((['phone', 'company', 'notes'] as const).filter((k) => before?.[k]).map((k) => [k, before![k]])), ...found } });
   } catch (e) { next(e); }
 };
 
@@ -153,7 +161,7 @@ export const patchClientsById: RequestHandler = async (req, res, next) => {
     for (const [k, v] of Object.entries(b)) if (v !== undefined) c.set(k, v === '' ? undefined : v);
     await c.save();
     await audit(req, 'client.update', `${LOCAL_PREFIX}${c.id}`, `Client ${c.name} edited`);
-    res.json({ data: toSummary(c) });
+    res.json({ data: b.email && !c.linkedTo ? await savedClient(req, c) : toSummary(c) });
   } catch (e) { next(e); }
 };
 

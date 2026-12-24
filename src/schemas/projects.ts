@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MASCOTS } from '../models/Work.js';
+import { https } from './handover.js';
 
 /** Request validation for routes/projects.ts. */
 /** A client's New project brief (Frontend/src/dashboard/pages/NewProject.tsx). */
@@ -18,6 +19,14 @@ export const projectRequestSchema = z.object({
 });
 
 export const milestones = z.array(z.object({ title: z.string().trim().min(1).max(200), done: z.boolean().default(false) })).max(50);
+
+/** Staff add a project: new work, a pitch, or (launched) a website that was finished before it was added here. */
+export const projectCreateSchema = z.object({
+  clerkUserId: z.string().min(1), name: z.string().trim().min(1).max(200), tierId: z.string().max(40).optional(), clientEmail: z.string().email().optional(),
+  milestones: milestones.default([]), status: z.enum(['pitch', 'onboarding', 'launched']).default('onboarding'),
+  // A day's slack: the phone's date can be ahead of the server's.
+  website: z.object({ url: https, launchedAt: z.coerce.date().refine((d) => d.getTime() < Date.now() + 864e5, 'The launch date can’t be in the future').optional() }).optional(),
+}).refine((b) => (b.status === 'launched') === !!b.website, { path: ['website'], message: 'A finished website needs its address, and only a finished one has it' });
 
 export const preferencesSchema = z.object({
   mascot: z.enum(MASCOTS),

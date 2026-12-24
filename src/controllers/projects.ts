@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { chooseNewsletter, newsletterChoice } from '../services/newsletter.js';
 import { canSeeProject, idParam, isStaff, limitedProjects, ownerOf, scopeUserId } from '../lib/access.js';
+import { Handover } from '../models/Handover.js';
 import { Membership } from '../models/Team.js';
 import { pushToTeam, emailTeam } from '../services/teamNotify.js';
 import { teamEvent } from '../services/teamEvents.js';
@@ -15,8 +16,8 @@ import { describeUsers, getUserEmail, setOnboarded } from '../services/identity.
 import { logger } from '../lib/logger.js';
 import { SERVICE_DEFAULT, detailsSaveSchema, onboardingSaveSchema, submitProblems } from '../schemas/onboarding.js';
 import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../services/clientUpdates.js';
-import { milestones, preferencesSchema, projectRequestSchema } from '../schemas/projects.js';
-import { claimProject, ensureCodes } from '../services/projectClaims.js';
+import { milestones, preferencesSchema, projectCreateSchema, projectRequestSchema } from '../schemas/projects.js';
+import { claimProject, ensureCodes, tellStaffJoined } from '../services/projectClaims.js';
 import { ownerOnly } from './team.js';
 
 /** Handlers for routes/projects.ts (wiring, paths and middleware live there). */
@@ -78,8 +79,7 @@ export const postProjectClaim: RequestHandler = async (req, res, next) => {
     if (r.client) {
       await audit(req, 'client.link', me, `${r.client.name} joined with a project ID (${r.records} records moved)`);
       const email = await getUserEmail(me), known = r.client.email;
-      await notifyStaff({ title: `${r.client.name} joined the portal`, url: `/(app)/client/${me}`,
-        body: `They used the project ID for ${r.project.name}.${email && known && email.toLowerCase() !== known.toLowerCase() ? ` They signed up as ${email}, not ${known}, so check it’s them.` : ''}` });
+      await tellStaffJoined(r.client.name, me, `They used the project ID for ${r.project.name}.${email && known && email.toLowerCase() !== known.toLowerCase() ? ` They signed up as ${email}, not ${known}, so check it’s them.` : ''}`);
     }
     res.json({ data: { projectId: String(r.project._id), name: r.project.name } });
   } catch (e) { next(e); }
@@ -87,8 +87,15 @@ export const postProjectClaim: RequestHandler = async (req, res, next) => {
 
 export const postProjects: RequestHandler = async (req, res, next) => {
   try {
-    const b = z.object({ clerkUserId: z.string().min(1), name: z.string().trim().min(1).max(200), tierId: z.string().max(40).optional(), clientEmail: z.string().email().optional(), milestones: milestones.default([]), status: z.enum(['pitch', 'onboarding']).default('onboarding') }).parse(req.body);
-    const p = await Project.create({ clerkUserId: b.clerkUserId, name: b.name, tierId: b.tierId, milestones: b.milestones, status: b.status });
+    const b = projectCreateSchema.parse(req.body);
+    const p = await Project.create({ clerkUserId: b.clerkUserId, name: b.name, tierId: b.tierId, milestones: b.milestones, status: b.status, ...(b.website ? { addedFinished: true } : {}) });
+    if (b.website) {
+      // Already live: recorded quietly, with no email or alert to the client.
+      try { await Handover.create({ clerkUserId: b.clerkUserId, projectId: p.id, liveUrl: b.website.url, launchedAt: b.website.launchedAt }); }
+      catch (e) { await Project.deleteOne({ _id: p._id }); throw e; } // never half a website
+      await audit(req, 'project.create', p.id, `Finished website "${p.name}" added`);
+      return void res.status(201).json({ data: p });
+    }
     const pitch = b.status === 'pitch';
     if (!pitch) {
       const note = { title: `Project created: ${p.name}`, url: `/portal/projects/${p.id}` };

@@ -20,8 +20,8 @@ export const feedbackRequests: Job = {
     const due = await Handover.find({ launchedAt: { $lte: new Date(t - 14 * DAY), $gte: new Date(t - 30 * DAY) }, liveUrl: { $exists: true } }).limit(200).lean();
     let sent = 0;
     for (const h of due) {
-      const p = await Project.findById(h.projectId).select('status').lean();
-      if (p?.status !== 'launched') continue;
+      const p = await Project.findById(h.projectId).select('status addedFinished').lean();
+      if (p?.status !== 'launched' || p.addedFinished) continue;
       const [to, name] = await Promise.all([contactEmail(h.clerkUserId), contactFirstName(h.clerkUserId)]);
       if (!to || !name) continue;
       const r = await notify({ to, recipientId: h.clerkUserId, template: 'feedback', dedupeKey: `feedback-${h.projectId}`, data: { client_name: name, feedback_url: env.FEEDBACK_URL! } });

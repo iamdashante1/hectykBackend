@@ -20,11 +20,14 @@ interface ProjectLike { id: string; name: string; clerkUserId: string; status: s
 
 export const projectMailKey = (projectId: string) => `project-mail-${projectId}-`;
 
+/** Staff chose the address, and may have filled in what we don't have saved. `p.id` is '' when it isn't about a project in the app. */
+export interface Direct { to: string; name?: string; liveUrl?: string }
+
 async function liveUrl(projectId: string) { return (await Handover.findOne({ projectId }).select('liveUrl').lean())?.liveUrl ?? ''; }
 
 /** The template's data, and the notice for the portal's bell (none for the thank you: it is a letter). */
-async function compose(p: ProjectLike, b: ProjectEmail): Promise<{ data: Record<string, string>; note?: string }> {
-  const base = { project_name: p.name, project_url: portalLink(`/projects/${p.id}`) };
+async function compose(p: ProjectLike, b: ProjectEmail, direct?: Direct): Promise<{ data: Record<string, string>; note?: string }> {
+  const base = { project_name: p.name, project_url: p.id ? portalLink(`/projects/${p.id}`) : '' };
   switch (b.template) {
     case 'kickoff': {
       const quote = p.quoteId ? await Quote.findById(p.quoteId).select('number').lean() : null;
@@ -49,7 +52,7 @@ async function compose(p: ProjectLike, b: ProjectEmail): Promise<{ data: Record<
       const at = (d: Date, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en', { ...o, timeZone: b.timezone }).format(d);
       const sameDay = at(b.startsAt, { dateStyle: 'long' }) === at(b.endsAt, { dateStyle: 'long' });
       const when = `${at(b.startsAt, { dateStyle: 'long', timeStyle: 'short' })} to ${at(b.endsAt, sameDay ? { timeStyle: 'short' } : { dateStyle: 'long', timeStyle: 'short' })} (${b.timezone})`;
-      return { data: { maintenance_window: when, maintenance_impact: b.impact, live_url: await liveUrl(p.id) }, note: `Planned maintenance: ${when}` };
+      return { data: { maintenance_window: when, maintenance_impact: b.impact, live_url: direct?.liveUrl ?? await liveUrl(p.id) }, note: `Planned maintenance: ${when}` };
     }
     case 'project-id': {
       if (!env.PORTAL_ENABLED) throw new HttpError(409, 'portal_offline', 'The client portal is offline, so there is nowhere to use a project ID yet');
@@ -59,23 +62,28 @@ async function compose(p: ProjectLike, b: ProjectEmail): Promise<{ data: Record<
       return { data: { project_name: p.name, project_code: code, signup_url: `${env.APP_URL}/sign-up` } }; // no bell notice: they have no account
     }
     case 'thank-you': {
-      const [name, url] = await Promise.all([contactFirstName(p.clerkUserId), liveUrl(p.id)]);
-      if (!url) throw new HttpError(409, 'no_live_url', 'Save the live address on this project’s handover first');
+      const [name, url] = await Promise.all([direct?.name ?? (p.clerkUserId ? contactFirstName(p.clerkUserId) : null), direct?.liveUrl ?? liveUrl(p.id)]);
+      if (!url) throw new HttpError(409, 'no_live_url', direct ? 'Add their website’s address. The letter links to it' : 'Save the live address on this project’s handover first');
       if (!name) throw new HttpError(422, 'no_client_name', 'This client has no name saved, and the email greets them by name');
       return { data: { project_name: p.name, client_name: name, live_url: url } };
     }
   }
 }
 
-/** Sends one. The same words never go twice; a thank you goes once per project. A project ID can be asked for again, an hour later. */
-export async function sendProjectEmail(p: ProjectLike, b: ProjectEmail) {
-  const to = await contactEmail(p.clerkUserId);
+/**
+ * Sends one, to the client or to the address in `direct`. Only the client's own address gets the portal notice, their team's copies and
+ * their email choices: anywhere else, it is just that one email.
+ * The same words never go twice; a thank you goes once per project. A project ID can be asked for again, an hour later.
+ */
+export async function sendProjectEmail(p: ProjectLike, b: ProjectEmail, direct?: Direct) {
+  const known = p.clerkUserId ? await contactEmail(p.clerkUserId) : null, to = direct?.to ?? known;
   if (!to) throw new HttpError(422, 'no_client_email', 'This client has no email address');
-  const key = `${projectMailKey(p.id)}${b.template}-${createHash('sha256').update(JSON.stringify(b)).digest('hex').slice(0, 16)}${b.template === 'project-id' ? `-${Math.floor(Date.now() / 3_600_000)}` : ''}`;
+  const own = !!known && to.toLowerCase() === known.toLowerCase();
+  const key = `${p.id ? projectMailKey(p.id) : 'direct-mail-'}${b.template}-${createHash('sha256').update(JSON.stringify(own && p.id ? b : [b, to.toLowerCase(), p.name])).digest('hex').slice(0, 16)}${b.template === 'project-id' ? `-${Math.floor(Date.now() / 3_600_000)}` : ''}`;
   if (await EmailLog.exists({ dedupeKey: key, status: 'accepted' })) throw new HttpError(409, 'already_sent', b.template === 'project-id' ? 'You sent this within the last hour. Ask them to check their spam folder' : 'This email was already sent');
-  const { data, note } = await compose(p, b);
-  const result = sentOrThrow(await notify({ to, recipientId: p.clerkUserId, template: b.template, data, dedupeKey: key }));
-  if (note) {
+  const { data, note } = await compose(p, b, direct);
+  const result = sentOrThrow(await notify({ to, recipientId: own ? p.clerkUserId : undefined, template: b.template, data, dedupeKey: key }));
+  if (note && own && p.id) {
     const bell = { title: note.slice(0, 200), url: `/portal/projects/${p.id}` };
     await pushNotification(p.clerkUserId, bell, 'updates');
     await pushToTeam(p.clerkUserId, bell, 'updates', { projectId: p.id });

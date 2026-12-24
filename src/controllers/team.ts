@@ -18,6 +18,8 @@ import { requiredVariables } from '../email/templates.js';
 import { transferAccount } from '../services/accounts.js';
 import { canSeeInvoices } from '../middleware/auth.js';
 import { teamEvent } from '../services/teamEvents.js';
+import { invitationFor } from '../services/teamInvites.js';
+import { claimByEmail } from '../services/projectClaims.js';
 import { refuseStaff } from '../services/staffAccounts.js';
 import { Client } from '../models/Admin.js';
 
@@ -51,13 +53,6 @@ const hasOwnWork = async (id: string) => (await Promise.all([Project.exists({ cl
 const inviteDays = () => new Date(Date.now() + INVITE_DAYS * 86_400_000);
 const longDay = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-/** The invitation the signed-in person should answer next: matched by their Clerk email, never by anything they send. */
-async function invitationFor(email: string) {
-  const now = new Date();
-  const found = await Invitation.find({ email: email.toLowerCase(), $or: [{ status: { $in: [null, 'pending'] } }, { status: 'blocked', answeredAt: { $exists: false } }] }).sort({ createdAt: -1 });
-  return found.find((i) => i.status === 'blocked' || inviteExpiry(i) >= now) ?? null;
-}
-
 /**
  * Who am I, and which account's work do I see? Also tells a person with no team about an invitation waiting for them;
  * they choose to join or not (POST /api/team/invites/:id/accept | decline). Nothing joins on its own.
@@ -65,10 +60,12 @@ async function invitationFor(email: string) {
 export const getMe: RequestHandler = async (req, res, next) => {
   try {
     const p = req.principal!;
-    let invitation: Record<string, unknown> | undefined;
+    let invitation: Record<string, unknown> | undefined, matched = false;
     if (p.role === 'client' && p.orgRole === 'owner') {
       const email = await getUserEmail(p.clerkUserId);
       const invite = email ? await invitationFor(email) : null;
+      // Someone we already work with, using the email we have for them: their projects are here before the first screen is.
+      matched = await claimByEmail(req, p.clerkUserId, email);
       if (invite) {
         if (invite.status !== 'blocked' && await hasOwnWork(p.clerkUserId)) {
           invite.status = 'blocked';
@@ -95,7 +92,7 @@ export const getMe: RequestHandler = async (req, res, next) => {
     }
     res.json({ data: {
       userId: p.clerkUserId, role: p.role, orgRole: p.role === 'client' ? p.orgRole : undefined, ownerId: ownerOf(req), onboarding,
-      invoices: p.role !== 'client' || canSeeInvoices(p), ...(invitation ? { invitation } : {}),
+      invoices: p.role !== 'client' || canSeeInvoices(p), ...(invitation ? { invitation } : {}), ...(matched ? { matched } : {}),
     } });
   } catch (e) { next(e); }
 };

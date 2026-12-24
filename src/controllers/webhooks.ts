@@ -8,6 +8,7 @@ import { sendClerkEmail } from '../services/clerkEmails.js';
 import { flagOn } from '../services/flags.js';
 import { moveSubscription, subscribeAccount } from '../services/newsletter.js';
 import { forgetUser } from '../services/accounts.js';
+import { claimByEmail } from '../services/projectClaims.js';
 import { isStaffRole, stopBeingClient } from '../services/staffAccounts.js';
 
 /** Handlers for routes/webhooks.ts (wiring, paths and middleware live there). */
@@ -27,6 +28,7 @@ export const postClerk: RequestHandler = async (req, res, next) => {
       // Clients get the newsletter from the start and can turn it off (Settings, or any issue). Studio staff don't.
       const staff = isStaffRole(u.public_metadata);
       if (primary && verified && !staff && (await flagOn('newsletter-new-accounts'))) await subscribeAccount(u.id, primary.email_address);
+      if (primary && verified && !staff) await claimByEmail(req, u.id, primary.email_address);
       // The welcome email is about the client portal, which staff don't use.
       if (primary && verified && !staff)
         await notify({

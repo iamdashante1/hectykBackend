@@ -15,6 +15,7 @@ const projectSchema = new Schema(
     quoteId: { type: Schema.Types.ObjectId, ref: 'Quote' },
     // requested: a client's own brief from New project, waiting for the team to accept (→ onboarding) or decline.
     status: { type: String, enum: PROJECT_STATUSES, default: 'onboarding' },
+    addedFinished: Boolean, // built before we added it here: its launch isn't news, so nothing automatic is sent about it
     milestones: { type: [milestoneSchema], default: [] },
     // The client's brief, when they asked for the project themselves (POST /api/projects/requests).
     brief: {
