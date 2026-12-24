@@ -78,3 +78,11 @@ export async function deliver(opts: Content & { to: string; from?: string; reply
     return { status: 'failed', error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+/** A sent email as Resend has it, word for word. Null when Resend no longer keeps it. */
+export async function readSent(providerId: string): Promise<(Content & { from: string; replyTo?: string }) | null> {
+  if (!resend) return null;
+  const { data, error } = await resend.emails.get(providerId);
+  if (error && error.name !== 'not_found') throw new Error(error.message);
+  return data?.html ? { from: data.from, replyTo: data.reply_to?.[0], subject: data.subject, html: data.html, text: data.text ?? '' } : null;
+}

@@ -5,6 +5,7 @@ import { notFound } from '../lib/errors.js';
 import { EmailLog } from '../models/EmailLog.js';
 import { Project } from '../models/Work.js';
 import { directEmailSchema, projectEmailSchema, senderSchema } from '../schemas/projectEmails.js';
+import { canResend } from '../services/resend.js';
 import { projectMailKey, sendProjectEmail } from '../services/projectEmails.js';
 
 /** Which of the hand-sent emails this project's client was sent, newest first. */
@@ -13,7 +14,7 @@ export const getProjectEmails: RequestHandler = async (req, res, next) => {
     const id = idParam(req), prefix = projectMailKey(id);
     // Team members' own copies have ":<their id>" after the key; the client's is the one that counts here.
     const rows = await EmailLog.find({ dedupeKey: { $regex: `^${prefix}[a-z0-9-]+$` }, status: 'accepted' }).sort({ updatedAt: -1 }).limit(100).lean();
-    res.json({ data: rows.map((r) => ({ template: r.template, to: r.to, sentAt: r.updatedAt })) });
+    res.json({ data: rows.map((r) => ({ id: String(r._id), template: r.template, to: r.to, sentAt: r.updatedAt, canResend: canResend(r) })) });
   } catch (e) { next(e); }
 };
 

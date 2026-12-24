@@ -1,5 +1,5 @@
 import { HttpError } from '../lib/errors.js';
-import { EmailLog } from '../models/EmailLog.js';
+import { EmailLog, NEVER_AGAIN } from '../models/EmailLog.js';
 import { Preference } from '../models/Work.js';
 import type { Sender } from '../schemas/projectEmails.js';
 import { sendTemplate, type SendResult } from './email.js';
@@ -38,9 +38,10 @@ export async function notify(opts: { to: string; template: string; data: Record<
     const r: SendResult = (await optedOut(opts.recipientId, opts.template))
       ? { status: 'skipped', reason: 'opted out' }
       : await sendTemplate({ to: opts.to, template: opts.template, data: opts.data, ...(opts.replyTo ? { replyTo: opts.replyTo } : {}), ...(opts.sender ? { sender: opts.sender } : {}), idempotencyKey: opts.dedupeKey, logged: true });
+    const gone = r.status === 'accepted' || (r.status === 'skipped' && r.reason === 'opted out') || NEVER_AGAIN.test(opts.template);
     await EmailLog.updateOne(
       { dedupeKey: opts.dedupeKey },
-      { $set: { template: opts.template, to: opts.to, status: r.status, providerId: r.status === 'accepted' ? r.providerId : undefined, error: r.status === 'failed' ? r.error : r.status === 'skipped' ? r.reason : undefined } },
+      { $set: { template: opts.template, to: opts.to, status: r.status, providerId: r.status === 'accepted' ? r.providerId : undefined, error: r.status === 'failed' ? r.error : r.status === 'skipped' ? r.reason : undefined, ...(opts.recipientId ? { recipientId: opts.recipientId } : {}), ...(gone ? {} : { retry: { data: opts.data, replyTo: opts.replyTo, sender: opts.sender } }) }, ...(gone ? { $unset: { retry: 1, ...(r.status === 'accepted' ? { error: 1 } : {}) } } : {}) },
       { upsert: true },
     );
     return r;

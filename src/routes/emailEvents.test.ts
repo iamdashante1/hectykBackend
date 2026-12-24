@@ -18,9 +18,11 @@ vi.mock('../middleware/auth.js', async () => {
 vi.mock('../services/identity.js', () => ({ setOnboarded: async () => {}, isOnboarded: async () => false, searchUsers: async () => [], inviteUser: async () => 'sent', getUserEmail: async (id: string) => `${id}@example.com`, describeUsers: async () => ({}) }));
 interface Mail { from: string; to: string; replyTo?: string; subject: string; tags?: { name: string; value: string }[] }
 const mails: Mail[] = [], batches: Mail[][] = [];
+const kept = new Map<string, Mail>();
 let refuse = '', n = 0;
 vi.mock('resend', () => ({ Resend: class {
-  emails = { send: async (m: Mail) => { if (refuse) return { data: null, error: { message: refuse } }; mails.push(m); return { data: { id: `re_${++n}` }, error: null }; } };
+  emails = { send: async (m: Mail) => { if (refuse) return { data: null, error: { message: refuse } }; mails.push(m); const id = `re_${++n}`; kept.set(id, m); return { data: { id }, error: null }; },
+    get: async (id: string) => { const m = kept.get(id); return m ? { data: { ...m, reply_to: m.replyTo ? [m.replyTo] : null }, error: null } : { data: null, error: { name: 'not_found', message: 'Email not found' } }; } };
   batch = { send: async (m: Mail[]) => { batches.push(m); return { data: { data: m.map(() => ({ id: 'x' })) }, error: null }; } };
 } }));
 
@@ -117,6 +119,42 @@ describe('who emails come from', () => {
     const data = { project_name: 'Site', staging_url: 'https://s.example.com', client_name: 'Ann', live_url: 'https://ann.example.com' };
     await notify({ to: 'ann@example.com', template: 'final-review', dedupeKey: 'f1', sender: 'dashante', data }); await notify({ to: 'ann@example.com', template: 'thank-you', dedupeKey: 't2', sender: 'support', data });
     expect(mails.map((m) => [m.from, m.replyTo])).toEqual([['Dashante at Hectyk <dashante@hectyk.com>', 'Dashante at Hectyk <dashante@hectyk.com>'], ['Hectyk <support@hectyk.com>', 'support@hectyk.com']]);
+  });
+});
+
+describe('sending one again', () => {
+  const again = (id: unknown, who = staff) => request(app).post(`/api/staff/emails/${String(id)}/resend`).set(who);
+  const rows = async () => (await request(app).get('/api/staff/emails').set(staff)).body.data.items;
+  it('sends the same words, from and to the same addresses, once per tap, and lists it', async () => {
+    await notify({ to: 'ann@example.com', template: 'thank-you', dedupeKey: 'ty9', data: { client_name: 'Ann', project_name: 'Site', live_url: 'https://ann.example.com' } });
+    const [e] = await rows(); expect(e.canResend).toBe(true); expect(e.providerId).toBeUndefined();
+    expect((await again(e._id)).status).toBe(201);
+    expect(mails).toHaveLength(2); for (const k of ['from', 'to', 'replyTo', 'subject', 'html'] as const) expect((mails[1] as never)[k], k).toEqual((mails[0] as never)[k]);
+    expect((await again(e._id)).body.error.code).toBe('already_sent');
+    expect((await rows()).map((r: { status: string }) => r.status)).toEqual(['accepted', 'accepted']);
+    kept.clear(); await EmailLog.updateMany({ dedupeKey: /^resend-/ }, { dedupeKey: 'old' });
+    expect((await again(e._id)).body.error.code).toBe('too_old');
+  });
+  it('one that failed goes under its own key, and what was kept for it is removed', async () => {
+    refuse = 'down'; const m = { to: 'ann@example.com', template: 'project-created', dedupeKey: 'pc1', data: { client_name: 'Ann', project_name: 'Site', project_url: 'https://hectyk.com/p' } };
+    await notify(m); refuse = '';
+    const [e] = await rows(); expect([e.status, e.canResend, e.retry]).toEqual(['failed', true, undefined]);
+    expect((await again(e._id)).status).toBe(201);
+    expect((await notify(m)).status).toBe('skipped'); expect(mails).toHaveLength(1);
+    const after = await EmailLog.findOne({ dedupeKey: 'pc1' }).select('+retry').lean(); expect([after!.status, after!.retry, after!.error]).toEqual(['accepted', undefined, undefined]);
+  });
+  it('keeps nothing of a sign-in code that failed', async () => {
+    refuse = 'down'; await notify({ to: 'ann@example.com', template: 'verify', dedupeKey: 'v1', data: { code: '482913' } });
+    const e = await EmailLog.findOne({ dedupeKey: 'v1' }).select('+retry').lean(); expect(e!.status).toBe('failed'); expect(JSON.stringify(e)).not.toContain('482913');
+  });
+  it('never codes, spam complaints, opt-outs, or for clients', async () => {
+    const id = await send(); await send('verify', 'bob@example.com'); await tell('email.complained', { email_id: id });
+    for (const r of await rows()) { expect([r.template, r.canResend]).toEqual([r.template, false]); expect((await again(r._id)).status).toBe(409); }
+    await EmailLog.deleteMany({}); mails.length = 0;
+    await notify({ to: 'cy@example.com', template: 'project-created', dedupeKey: 'cy', recipientId: 'user_cy', data: { client_name: 'Cy', project_name: 'S', project_url: 'https://hectyk.com/p' } });
+    const [e] = await rows(); expect((await again(e._id, { 'x-test-user': 'u', 'x-test-role': 'client' })).status).toBe(403); expect((await again('a'.repeat(24))).status).toBe(404);
+    const { Preference } = await import('../models/Work.js'); await Preference.create({ clerkUserId: 'user_cy', emails: { updates: false } });
+    expect((await again(e._id)).body.data.status).toBe('opted_out'); expect(mails).toHaveLength(1);
   });
 });
 
