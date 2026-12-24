@@ -15,6 +15,7 @@ export const projectEmailSchema = z.discriminatedUnion('template', [
   z.object({ template: z.literal('final-review'), stagingUrl: https }).strict(),
   z.object({ template: z.literal('maintenance'), startsAt: date, endsAt: date, timezone, impact: short.default('Your website may be unavailable for a few minutes') }).strict(),
   z.object({ template: z.literal('thank-you') }).strict(),
+  z.object({ template: z.literal('project-id') }).strict(),
 ]).superRefine((v, ctx) => {
   if (v.template === 'timeline' && v.previousDate.getTime() === v.updatedDate.getTime()) ctx.addIssue({ code: 'custom', path: ['updatedDate'], message: 'The date has not changed' });
   if (v.template === 'maintenance' && v.endsAt <= v.startsAt) ctx.addIssue({ code: 'custom', path: ['endsAt'], message: 'Must end after it starts' });

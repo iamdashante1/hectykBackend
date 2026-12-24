@@ -8,17 +8,14 @@ import { env } from '../config/env.js';
 import { isLocalClient, LOCAL_PREFIX } from '../lib/links.js';
 import { clerkConfigured } from '../middleware/auth.js';
 import { AuditEvent, Client, ClientNote, Contract, CONTRACT_STATUSES, DeviceToken, Expense, Task } from '../models/Admin.js';
-import { Meeting, Notification, SupportRequest } from '../models/Desk.js';
-import { FileAsset } from '../models/FileAsset.js';
-import { Handover } from '../models/Handover.js';
-import { Quote } from '../models/Quote.js';
-import { DeliveryItem, Project } from '../models/Work.js';
 import { cloudinaryConfigured } from '../services/cloudinary.js';
 import { toSummary } from '../services/clients.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Invoice } from '../models/Invoice.js';
 import { describeUsers, inviteUser } from '../services/identity.js';
 import { date, clientBody, noteBody, expenseBody, taskBody, expoToken } from '../schemas/admin.js';
+import { refuseStaff } from '../services/staffAccounts.js';
+import { moveRecords } from '../services/projectClaims.js';
 
 /** Handlers for routes/admin.ts (wiring, paths and middleware live there). */
 
@@ -98,6 +95,7 @@ export const postInquiriesByIdConvert: RequestHandler = async (req, res, next) =
     const q = await Inquiry.findById(idParam(req)).select('-notification -acknowledgement');
     if (!q) throw notFound('Enquiry');
     if (q.status === 'converted') throw new HttpError(409, 'invalid_state', 'This enquiry is already converted');
+    await refuseStaff({ email: q.email });
     q.status = 'converted';
     await q.save();
     // While the portal is offline there is nothing to invite them to: they become a client without an account instead.
@@ -168,18 +166,9 @@ export const postClientsByIdLink: RequestHandler = async (req, res, next) => {
     if (c.linkedTo) throw new HttpError(409, 'invalid_state', 'This client is already linked to an account');
     if (!(await describeUsers([clerkUserId]))[clerkUserId]) throw new HttpError(422, 'unknown_account', 'That portal account was not found');
     const from = `${LOCAL_PREFIX}${c.id}`;
-    const moved = await Promise.all([
-      Project.updateMany({ clerkUserId: from }, { clerkUserId }), Invoice.updateMany({ clerkUserId: from }, { clerkUserId }),
-      FileAsset.updateMany({ clerkUserId: from }, { clerkUserId }), DeliveryItem.updateMany({ clerkUserId: from }, { clerkUserId }),
-      Handover.updateMany({ clerkUserId: from }, { clerkUserId }), Meeting.updateMany({ clerkUserId: from }, { clerkUserId }),
-      SupportRequest.updateMany({ clerkUserId: from }, { clerkUserId }), Quote.updateMany({ clerkUserId: from }, { clerkUserId }),
-      Notification.updateMany({ clerkUserId: from }, { clerkUserId }),
-      Task.updateMany({ clientId: from }, { clientId: clerkUserId }), ClientNote.updateMany({ clientId: from }, { clientId: clerkUserId }),
-      Contract.updateMany({ clientId: from }, { clientId: clerkUserId }),
-    ]);
     c.linkedTo = clerkUserId;
     await c.save();
-    const records = moved.reduce((n, r) => n + r.modifiedCount, 0);
+    const records = await moveRecords(from, clerkUserId);
     await audit(req, 'client.link', clerkUserId, `${c.name} linked to their portal account (${records} records moved)`);
     res.json({ data: { clientId: clerkUserId, records } });
   } catch (e) { next(e); }

@@ -18,6 +18,8 @@ import { requiredVariables } from '../email/templates.js';
 import { transferAccount } from '../services/accounts.js';
 import { canSeeInvoices } from '../middleware/auth.js';
 import { teamEvent } from '../services/teamEvents.js';
+import { refuseStaff } from '../services/staffAccounts.js';
+import { Client } from '../models/Admin.js';
 
 /** Handlers for routes/team.ts (wiring, paths and middleware live there). */
 
@@ -88,6 +90,8 @@ export const getMe: RequestHandler = async (req, res, next) => {
       onboarding = !o ? 'none' : o.completedAt ? 'done' : 'started';
       // The user's own record can also say it's done (set on submit), e.g. if the database record was removed.
       if (onboarding !== 'done' && await isOnboarded(ownerOf(req))) onboarding = 'done';
+      // We were already working with them before they signed up: straight to their projects, no questionnaire.
+      if (onboarding !== 'done' && await Client.exists({ linkedTo: ownerOf(req) })) onboarding = 'done';
     }
     res.json({ data: {
       userId: p.clerkUserId, role: p.role, orgRole: p.role === 'client' ? p.orgRole : undefined, ownerId: ownerOf(req), onboarding,
@@ -198,6 +202,7 @@ export const postTeamInvites: RequestHandler = async (req, res, next) => {
     const { email } = z.object({ email: z.string().trim().toLowerCase().email().max(200) }).parse(req.body);
     const owner = ownerOf(req);
     if (email === (await getUserEmail(owner))?.toLowerCase()) throw new HttpError(422, 'invalid', 'That is your own email address');
+    await refuseStaff({ email }, 'That address can’t be added to a team. Use a different one.');
     if (await Membership.exists({ ownerId: owner, email })) throw new HttpError(409, 'duplicate', 'That person is already on your team');
     if (await seatsTaken(owner) >= MAX_SEATS) throw new HttpError(409, 'seats_full', `A team can have up to ${MAX_SEATS} people`);
     const now = new Date();

@@ -2,11 +2,12 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/desk.js';
 import { whenOn } from '../services/flags.js';
+import { clientsOnly, notForStaff } from '../services/staffAccounts.js';
 
 // ---- support ----
 export const supportRouter = Router();
 supportRouter.use(requireAuth);
-supportRouter.post('/', whenOn('support'), c.postSupport);
+supportRouter.post('/', clientsOnly, whenOn('support'), c.postSupport);
 supportRouter.get('/', c.getSupport);
 supportRouter.post('/:id/resolve', requireRole('admin', 'team'), c.postByIdResolve);
 
@@ -20,9 +21,9 @@ notificationsRouter.post('/:id/read', c.postNotificationsByIdRead);
 // ---- meetings ----
 export const meetingsRouter = Router();
 meetingsRouter.use(requireAuth);
-meetingsRouter.post('/', whenOn('meetings'), c.postMeetings);
+meetingsRouter.post('/', clientsOnly, whenOn('meetings'), c.postMeetings);
 meetingsRouter.get('/', c.getMeetings);
-meetingsRouter.post('/schedule', requireRole('admin', 'team'), c.postMeetingsSchedule);
+meetingsRouter.post('/schedule', requireRole('admin', 'team'), notForStaff, c.postMeetingsSchedule);
 meetingsRouter.post('/:id/confirm', requireRole('admin', 'team'), c.postMeetingsByIdConfirm);
 meetingsRouter.post('/:id/follow-up', requireRole('admin', 'team'), c.postMeetingsByIdFollowUp);
 meetingsRouter.post('/:id/cancel', c.postMeetingsByIdCancel);

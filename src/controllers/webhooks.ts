@@ -8,6 +8,7 @@ import { sendClerkEmail } from '../services/clerkEmails.js';
 import { flagOn } from '../services/flags.js';
 import { moveSubscription, subscribeAccount } from '../services/newsletter.js';
 import { forgetUser } from '../services/accounts.js';
+import { isStaffRole, stopBeingClient } from '../services/staffAccounts.js';
 
 /** Handlers for routes/webhooks.ts (wiring, paths and middleware live there). */
 export const postClerk: RequestHandler = async (req, res, next) => {
@@ -24,9 +25,10 @@ export const postClerk: RequestHandler = async (req, res, next) => {
       // sign-ups are verified by the code step before Clerk creates the user.
       const verified = primary?.verification?.status === 'verified';
       // Clients get the newsletter from the start and can turn it off (Settings, or any issue). Studio staff don't.
-      const role = (u.public_metadata as { role?: string } | null)?.role;
-      if (primary && verified && role !== 'admin' && role !== 'team' && (await flagOn('newsletter-new-accounts'))) await subscribeAccount(u.id, primary.email_address);
-      if (primary && verified)
+      const staff = isStaffRole(u.public_metadata);
+      if (primary && verified && !staff && (await flagOn('newsletter-new-accounts'))) await subscribeAccount(u.id, primary.email_address);
+      // The welcome email is about the client portal, which staff don't use.
+      if (primary && verified && !staff)
         await notify({
           to: primary.email_address,
           template: 'welcome',
@@ -37,7 +39,9 @@ export const postClerk: RequestHandler = async (req, res, next) => {
     // Names and emails are always read live from Clerk (services/identity.ts), so user.updated only moves the newsletter subscription.
     if (evt.type === 'user.updated') {
       const p = evt.data.email_addresses.find((e) => e.id === evt.data.primary_email_address_id);
-      if (p?.verification?.status === 'verified') await moveSubscription(evt.data.id, p.email_address);
+      // Made admin or team in Clerk itself: same as in the app, they stop being a client.
+      if (isStaffRole(evt.data.public_metadata)) await stopBeingClient(evt.data.id, p?.email_address);
+      else if (p?.verification?.status === 'verified') await moveSubscription(evt.data.id, p.email_address);
     }
     if (evt.type === 'email.created') await sendClerkEmail(evt.data);
     if (evt.type === 'user.deleted' && evt.data.id) await forgetUser(evt.data.id);

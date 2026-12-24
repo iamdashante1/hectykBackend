@@ -17,6 +17,7 @@ import { notifyStaff } from '../services/push.js';
 import { proposalAccepted } from '../services/projectEmails.js';
 import { requestSchema } from '../schemas/quotes.js';
 import { currentOf, ensureVersions, jmd, latestSent, mirror, versionsOf } from '../services/proposals.js';
+import { refuseStaff } from '../services/staffAccounts.js';
 
 /** Handlers for routes/quotes.ts (wiring, paths and middleware live there). */
 
@@ -54,7 +55,7 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
       number: formatRef('Q', await nextSeq('quote')),
       tierId: priced.tier.id, lines: priced.lines, oneTimeTotal: priced.oneTimeTotal, monthlyTotal: priced.monthlyTotal,
       catalogVersion: catalog.version, contact: { name: b.name, email: b.email }, message: b.message,
-      clerkUserId: req.principal?.clerkUserId,
+      clerkUserId: isStaff(req) ? undefined : req.principal?.clerkUserId, // someone on the team trying the configurator isn't a client
       estimateKind, answers: b.answers, growthModule: b.growthModule, carePlanId: care?.id, included: priced.included, needsQuote: priced.needsQuote, triggers,
       idempotencyKey: b.idempotencyKey,
     });
@@ -126,6 +127,7 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     if (!existing) throw notFound('Quote');
     const owner = existing.clerkUserId || existing.clientId || b.clerkUserId;
     if (!owner) throw new HttpError(422, 'owner_required', 'This quote is not linked to an account; supply clerkUserId');
+    await refuseStaff({ id: owner });
     const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { status: 'converted' }, { returnDocument: 'after' });
     if (!q) throw new HttpError(409, 'invalid_state', 'Only an accepted quote that has not been converted can be converted');
 

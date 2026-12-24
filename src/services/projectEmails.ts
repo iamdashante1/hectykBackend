@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { HttpError } from '../lib/errors.js';
-import { portalLink } from '../lib/links.js';
+import { env } from '../config/env.js';
+import { isLocalClient, portalLink } from '../lib/links.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
 import { EmailLog } from '../models/EmailLog.js';
 import { Handover } from '../models/Handover.js';
@@ -8,13 +9,14 @@ import { Quote, type QuoteDoc } from '../models/Quote.js';
 import type { ProjectEmail } from '../schemas/projectEmails.js';
 import { contactEmail, contactFirstName } from './clients.js';
 import { day, notify, sentOrThrow } from './notify.js';
+import { ensureCodes } from './projectClaims.js';
 import { proposalTitle } from './proposals.js';
 import { pushNotification } from './push.js';
 import { emailTeam, pushToTeam } from './teamNotify.js';
 
 /** The project emails staff send by hand, for things the system can't see happen: a preview is up, a date moved, a thank you. */
 
-interface ProjectLike { id: string; name: string; clerkUserId: string; quoteId?: unknown; milestones: { title: string; done: boolean }[] }
+interface ProjectLike { id: string; name: string; clerkUserId: string; status: string; code?: string | null; quoteId?: unknown; milestones: { title: string; done: boolean }[] }
 
 export const projectMailKey = (projectId: string) => `project-mail-${projectId}-`;
 
@@ -49,6 +51,13 @@ async function compose(p: ProjectLike, b: ProjectEmail): Promise<{ data: Record<
       const when = `${at(b.startsAt, { dateStyle: 'long', timeStyle: 'short' })} to ${at(b.endsAt, sameDay ? { timeStyle: 'short' } : { dateStyle: 'long', timeStyle: 'short' })} (${b.timezone})`;
       return { data: { maintenance_window: when, maintenance_impact: b.impact, live_url: await liveUrl(p.id) }, note: `Planned maintenance: ${when}` };
     }
+    case 'project-id': {
+      if (!env.PORTAL_ENABLED) throw new HttpError(409, 'portal_offline', 'The client portal is offline, so there is nowhere to use a project ID yet');
+      if (!isLocalClient(p.clerkUserId)) throw new HttpError(409, 'has_account', 'This client already has an account');
+      const code = (await ensureCodes([p]))[0]?.code;
+      if (!code) throw new HttpError(409, 'still_pitch', 'Pitches are private. Start the project first, then send its ID');
+      return { data: { project_name: p.name, project_code: code, signup_url: `${env.APP_URL}/sign-up` } }; // no bell notice: they have no account
+    }
     case 'thank-you': {
       const [name, url] = await Promise.all([contactFirstName(p.clerkUserId), liveUrl(p.id)]);
       if (!url) throw new HttpError(409, 'no_live_url', 'Save the live address on this project’s handover first');
@@ -58,12 +67,12 @@ async function compose(p: ProjectLike, b: ProjectEmail): Promise<{ data: Record<
   }
 }
 
-/** Sends one. The same words never go twice; a thank you goes once per project. */
+/** Sends one. The same words never go twice; a thank you goes once per project. A project ID can be asked for again, an hour later. */
 export async function sendProjectEmail(p: ProjectLike, b: ProjectEmail) {
   const to = await contactEmail(p.clerkUserId);
   if (!to) throw new HttpError(422, 'no_client_email', 'This client has no email address');
-  const key = `${projectMailKey(p.id)}${b.template}-${createHash('sha256').update(JSON.stringify(b)).digest('hex').slice(0, 16)}`;
-  if (await EmailLog.exists({ dedupeKey: key, status: 'accepted' })) throw new HttpError(409, 'already_sent', 'This email was already sent');
+  const key = `${projectMailKey(p.id)}${b.template}-${createHash('sha256').update(JSON.stringify(b)).digest('hex').slice(0, 16)}${b.template === 'project-id' ? `-${Math.floor(Date.now() / 3_600_000)}` : ''}`;
+  if (await EmailLog.exists({ dedupeKey: key, status: 'accepted' })) throw new HttpError(409, 'already_sent', b.template === 'project-id' ? 'You sent this within the last hour. Ask them to check their spam folder' : 'This email was already sent');
   const { data, note } = await compose(p, b);
   const result = sentOrThrow(await notify({ to, recipientId: p.clerkUserId, template: b.template, data, dedupeKey: key }));
   if (note) {

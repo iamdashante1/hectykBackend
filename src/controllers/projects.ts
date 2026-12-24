@@ -11,11 +11,13 @@ import { notify } from '../services/notify.js';
 import { audit } from '../lib/audit.js';
 import { portalLink } from '../lib/links.js';
 import { notifyStaff, pushNotification } from '../services/push.js';
-import { describeUsers, setOnboarded } from '../services/identity.js';
+import { describeUsers, getUserEmail, setOnboarded } from '../services/identity.js';
 import { logger } from '../lib/logger.js';
 import { SERVICE_DEFAULT, detailsSaveSchema, onboardingSaveSchema, submitProblems } from '../schemas/onboarding.js';
 import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../services/clientUpdates.js';
 import { milestones, preferencesSchema, projectRequestSchema } from '../schemas/projects.js';
+import { claimProject, ensureCodes } from '../services/projectClaims.js';
+import { ownerOnly } from './team.js';
 
 /** Handlers for routes/projects.ts (wiring, paths and middleware live there). */
 /** A pitch or declined pitch isn't the client's project yet: no client messages. */
@@ -27,7 +29,8 @@ export const getProjects: RequestHandler = async (req, res, next) => {
     // A pitch is the team's draft, not the client's project yet: clients never see one.
     // A member the owner limited to some projects sees only those.
     const only = limitedProjects(req);
-    res.json({ data: await Project.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : { status: { $ne: 'pitch' } }), ...(only ? { _id: { $in: only } } : {}) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(200) });
+    const rows = await Project.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : { status: { $ne: 'pitch' } }), ...(only ? { _id: { $in: only } } : {}) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(200).select(isStaff(req) ? '' : '-code');
+    res.json({ data: isStaff(req) ? await ensureCodes(rows) : rows });
   } catch (e) { next(e); }
 };
 
@@ -35,6 +38,7 @@ export const getById: RequestHandler = async (req, res, next) => {
   try {
     const p = await Project.findById(idParam(req));
     if (!p || (!isStaff(req) && (p.clerkUserId !== ownerOf(req) || p.status === 'pitch' || !canSeeProject(req, p.id)))) throw notFound('Project');
+    if (isStaff(req)) await ensureCodes([p]); else p.code = undefined; // the ID is for staff to pass on
     res.json({ data: p });
   } catch (e) { next(e); }
 };
@@ -61,6 +65,23 @@ export const postProjectRequest: RequestHandler = async (req, res, next) => {
     await teamEvent(req, owner, { kind: 'project_request', summary: `Asked for a new project: ${p.name}`, projectId: p.id, url: `/portal/projects/${p.id}` });
     await notifyStaff({ title: `New project request: ${p.name}`, body: `${b.type}. ${b.goal.slice(0, 140)}`, url: `/(app)/project/${p.id}` }); // a screen in the team's mobile app, like every staff alert
     res.status(201).json({ data: p });
+  } catch (e) { next(e); }
+};
+
+/** Signed up after we started working together: the project ID we gave them brings their projects, invoices and files over. */
+export const postProjectClaim: RequestHandler = async (req, res, next) => {
+  try {
+    ownerOnly(req);
+    const { code } = z.object({ code: z.string().trim().min(1, 'Enter your project ID').max(40) }).parse(req.body);
+    const me = req.principal!.clerkUserId;
+    const r = await claimProject(code, me);
+    if (r.client) {
+      await audit(req, 'client.link', me, `${r.client.name} joined with a project ID (${r.records} records moved)`);
+      const email = await getUserEmail(me), known = r.client.email;
+      await notifyStaff({ title: `${r.client.name} joined the portal`, url: `/(app)/client/${me}`,
+        body: `They used the project ID for ${r.project.name}.${email && known && email.toLowerCase() !== known.toLowerCase() ? ` They signed up as ${email}, not ${known}, so check it’s them.` : ''}` });
+    }
+    res.json({ data: { projectId: String(r.project._id), name: r.project.name } });
   } catch (e) { next(e); }
 };
 

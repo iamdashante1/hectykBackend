@@ -4,6 +4,7 @@ import { audit } from '../lib/audit.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { clerkConfigured, forgetRole } from '../middleware/auth.js';
 import { findUserByEmail, inviteStaff, listStaff, revokeStaffInvitation, setStaffRole } from '../services/identity.js';
+import { hasClientWork, stopBeingClient } from '../services/staffAccounts.js';
 
 /**
  * Handlers for routes/staff.ts: who has studio access (admin or team) and changing it. Admin only. Roles live in Clerk
@@ -39,8 +40,11 @@ export const postStaff: RequestHandler = async (req, res, next) => {
     }
     if (user.id === req.principal!.clerkUserId) throw new HttpError(409, 'self', 'You can’t change your own access');
     if (user.role === b.role) throw new HttpError(409, 'unchanged', `${b.email} is already ${b.role === 'admin' ? 'an admin' : 'on the team'}`);
+    // Admins and team are never clients, so client work can't come along.
+    if (!user.role && await hasClientWork(user.id)) throw new HttpError(409, 'has_client_work', `${b.email} is a client with their own work here, so it can’t be a team account. Use a different email for the team.`);
     const s = await setStaffRole(user.id, b.role);
     forgetRole(user.id);
+    await stopBeingClient(user.id, b.email);
     await audit(req, 'staff.grant', user.id, `${b.email} given ${b.role} access`);
     res.status(201).json({ data: { ...s, role: b.role }, meta: { result: 'granted' } });
   } catch (e) { next(e); }

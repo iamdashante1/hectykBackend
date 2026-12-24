@@ -11,6 +11,7 @@ const projectSchema = new Schema(
     clerkUserId: { type: String, required: true, index: true }, // the client who owns it
     name: { type: String, required: true, trim: true, maxlength: 200 },
     tierId: { type: String },
+    code: { type: String, unique: true, sparse: true }, // project ID for a client without an account (services/projectClaims.ts); staff only
     quoteId: { type: Schema.Types.ObjectId, ref: 'Quote' },
     // requested: a client's own brief from New project, waiting for the team to accept (→ onboarding) or decline.
     status: { type: String, enum: PROJECT_STATUSES, default: 'onboarding' },

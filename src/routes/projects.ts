@@ -3,13 +3,22 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/projects.js';
 import * as mail from '../controllers/projectEmails.js';
 import { whenOn } from '../services/flags.js';
+import { clientsOnly, notForStaff } from '../services/staffAccounts.js';
+import rateLimit from 'express-rate-limit';
+
+// Per person: a project ID can't be found by guessing.
+const claimLimit = rateLimit({
+  windowMs: 15 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, skipSuccessfulRequests: true, keyGenerator: (req) => req.principal!.clerkUserId,
+  message: { error: { code: 'rate_limited', message: 'Too many tries. Wait 15 minutes, or email us and we’ll link it for you.' } },
+});
 
 export const projectsRouter = Router();
 projectsRouter.use(requireAuth);
 projectsRouter.get('/', c.getProjects);
-projectsRouter.post('/requests', whenOn('project-requests'), c.postProjectRequest); // a client's own brief
+projectsRouter.post('/requests', clientsOnly, whenOn('project-requests'), c.postProjectRequest); // a client's own brief
+projectsRouter.post('/claim', clientsOnly, claimLimit, c.postProjectClaim); // signed up later: brings over work we already had for them
 projectsRouter.get('/:id', c.getById);
-projectsRouter.post('/', requireRole('admin', 'team'), c.postProjects);
+projectsRouter.post('/', requireRole('admin', 'team'), notForStaff, c.postProjects);
 projectsRouter.get('/:id/emails', requireRole('admin', 'team'), mail.getProjectEmails);
 projectsRouter.post('/:id/emails', requireRole('admin', 'team'), mail.postProjectEmail); // staff send one of the project emails
 projectsRouter.patch('/:id', requireRole('admin', 'team'), c.patchById);
@@ -24,10 +33,10 @@ deliveryRouter.patch('/:id', requireRole('admin', 'team'), c.patchDeliveryById);
 export const onboardingRouter = Router();
 onboardingRouter.use(requireAuth);
 onboardingRouter.get('/', c.getOnboarding);
-onboardingRouter.put('/', c.putOnboarding);
+onboardingRouter.put('/', clientsOnly, c.putOnboarding);
 onboardingRouter.get('/details', c.getOnboardingDetails);
-onboardingRouter.put('/details', c.putOnboardingDetails);
-onboardingRouter.post('/complete', c.postOnboardingComplete);
+onboardingRouter.put('/details', clientsOnly, c.putOnboardingDetails);
+onboardingRouter.post('/complete', clientsOnly, c.postOnboardingComplete);
 
 // ---- preferences: a person's mascot, theme, motion, text and email choices (their own, not the account owner's) ----
 export const preferencesRouter = Router();
