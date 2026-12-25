@@ -9,6 +9,7 @@ import { sendPage } from '../lib/page.js';
 import { hashToken, linkTokenShape } from '../lib/tokens.js';
 import { Approval, type ApprovalDoc } from '../models/Approval.js';
 import { Project } from '../models/Work.js';
+import { bannedLink } from '../services/bans.js';
 import { describeUsers } from '../services/identity.js';
 import { day } from '../services/notify.js';
 import { sendAnswerEmail } from '../services/projectEmails.js';
@@ -112,7 +113,8 @@ export const getReviewPage: RequestHandler = async (req, res, next) => {
   try {
     const a = await forToken(req.params.token);
     if (!a) return invalidLink(res);
-    const p = await Project.findById(a.projectId).select('name').lean();
+    const p = await Project.findById(a.projectId).select('name clerkUserId').lean();
+    if (a.status === 'pending' && await bannedLink(res, { account: p?.clerkUserId, email: a.sentTo })) return;
     const base = {
       title: a.title, secondaryLink: { href: a.previewUrl, label: 'Open the preview', newTab: true },
       facts: [...(p ? [{ label: 'Project', value: p.name }] : []), { label: 'Sent', value: day(a.createdAt) }, ...(a.reviewBy ? [{ label: 'Please answer by', value: calendarDay(a.reviewBy) }] : [])],
@@ -135,6 +137,7 @@ const pageAnswer = (decision: Decision['decision']): RequestHandler => async (re
     const a = await forToken(req.params.token);
     if (!a) return invalidLink(res);
     if (a.status !== 'pending') return sendPage(res, 200, { title: 'Already answered', body: answered(a), link: home });
+    if (await bannedLink(res, { account: a.clerkUserId, email: a.sentTo })) return;
     const b = z.object({ typedName, note: decision === 'changes' ? note : z.any() }).safeParse(req.body ?? {});
     if (!b.success) return sendPage(res, 422, { title: 'Almost there', body: `Type your full name${decision === 'changes' ? ' and what you’d like changed' : ''}. Use your browser’s Back button to try again.`, tone: 'warn' });
     const d: Decision = decision === 'approved' ? { decision } : { decision, note: String(b.data.note) };

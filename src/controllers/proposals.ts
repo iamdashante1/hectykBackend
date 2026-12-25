@@ -10,10 +10,12 @@ import { sendPage } from '../lib/page.js';
 import { apiUrl, hashToken, linkTokenShape, newLinkToken, pathSignatureValid, signPath } from '../lib/tokens.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
 import { Quote, type QuoteDoc } from '../models/Quote.js';
+import { bannedLink, refuseIfBanned } from '../services/bans.js';
 import { day, notify } from '../services/notify.js';
 import { notifyStaff, pushNotification } from '../services/push.js';
 import { proposalAccepted } from '../services/projectEmails.js';
-import { currentOf, ensureVersions, jmd, latestSent, mirror, priceVersion, proposalTitle, renderProposalPdf, versionsOf, type Version } from '../services/proposals.js';
+import { offerForProposal, quoteOwner, releaseHold, useHold, type Who } from '../services/offers.js';
+import { currentOf, discountLabel, ensureVersions, jmd, latestSent, mirror, priceVersion, proposalTitle, renderProposalPdf, versionsOf, type Version } from '../services/proposals.js';
 import { acceptFormSchema, staffProposalSchema, versionSchema } from '../schemas/quotes.js';
 
 /**
@@ -21,6 +23,9 @@ import { acceptFormSchema, staffProposalSchema, versionSchema } from '../schemas
  * freezes it and emails a link that lasts 90 days. The client accepts a specific sent version by typing their name.
  */
 const LINK_DAYS = 90;
+/** Terms, section 5: valid for 30 days unless the proposal says otherwise. */
+const VALID_DAYS = 30;
+const inThirtyDays = () => new Date(Date.now() + VALID_DAYS * 86_400_000);
 const home = { href: env.APP_URL, label: 'Go to hectyk.com' };
 const nParam = (req: Request) => { const r = z.coerce.number().int().min(1).max(1000).safeParse(req.params.n); if (!r.success) throw notFound('Version'); return r.data; };
 
@@ -35,8 +40,10 @@ export const postStaffProposal: RequestHandler = async (req, res, next) => {
   try {
     const b = staffProposalSchema.parse(req.body);
     if (b.carePlanId && !catalog.carePlans.some((c) => c.id === b.carePlanId)) throw new HttpError(422, 'invalid_care_plan', 'Unknown care plan');
-    const p = priceVersion(b);
-    const v: Version = { n: 1, tierId: b.tierId, items: b.items, customLines: b.customLines, lines: p.lines, discount: b.discount, oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion, notes: b.notes, validUntil: b.validUntil, createdBy: req.principal!.clerkUserId };
+    const promo = await promoFor(b, { account: b.clientId, email: b.contact.email });
+    const discount = promo?.discount ?? b.discount;
+    const p = priceVersion({ ...b, discount });
+    const v: Version = { n: 1, tierId: b.tierId, items: b.items, customLines: b.customLines, lines: p.lines, discount, offer: promo?.offer, oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion, notes: b.notes, validUntil: within(b.validUntil, promo?.offer), createdBy: req.principal!.clerkUserId };
     const q = await Quote.create({
       number: formatRef('Q', await nextSeq('quote')), title: b.title, clientId: b.clientId,
       tierId: b.tierId, lines: p.lines, oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion,
@@ -47,6 +54,15 @@ export const postStaffProposal: RequestHandler = async (req, res, next) => {
     res.status(201).json({ data: q });
   } catch (e) { next(e); }
 };
+
+/** The promo asked for, checked and priced here. It isn't combined with a discount typed by hand. */
+async function promoFor(b: { useOffer?: boolean; discount?: number; tierId: string }, who: Who, quoteId?: string) {
+  if (!b.useOffer) return null;
+  if (b.discount) throw new HttpError(422, 'offer_not_combined', 'A promo can’t be combined with another discount');
+  return offerForProposal(who, b.tierId, quoteId);
+}
+/** A price with a promo in it can't be accepted after the date it is held until. */
+const within = (d: Date | null | undefined, offer?: { until: Date }) => (offer && (!d || d > offer.until) ? offer.until : (d ?? undefined));
 
 const BUILDABLE = ['requested', 'proposed', 'declined', 'expired'];
 
@@ -59,7 +75,7 @@ export const postVersion: RequestHandler = async (req, res, next) => {
     const cur = currentOf(q);
     if (!cur.sentAt) throw new HttpError(409, 'draft_exists', `Version ${cur.n} hasn’t been sent yet: edit it instead`);
     ensureVersions(q);
-    const built = buildVersion(q, cur, b, versionsOf(q).length + 1, req.principal!.clerkUserId);
+    const built = await buildVersion(q, cur, b, versionsOf(q).length + 1, req.principal!.clerkUserId);
     q.versions.push(built.v);
     mirror(q, built.v);
     q.set('needsQuote', built.needsQuote);
@@ -81,7 +97,7 @@ export const patchVersion: RequestHandler = async (req, res, next) => {
     if (cur.n !== n) throw new HttpError(409, 'not_current', `Only the current version (${cur.n}) can be edited`);
     if (cur.sentAt) throw new HttpError(409, 'version_sent', `Version ${n} was sent and can’t change: make a new version`);
     ensureVersions(q);
-    const built = buildVersion(q, cur, b, n, req.principal!.clerkUserId);
+    const built = await buildVersion(q, cur, b, n, req.principal!.clerkUserId);
     const i = q.versions.findIndex((v) => v.n === n);
     q.set(`versions.${i}`, { ...built.v, createdAt: cur.createdAt ?? new Date() });
     mirror(q, built.v);
@@ -93,18 +109,23 @@ export const patchVersion: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
-function buildVersion(q: QuoteDoc, base: Version, b: z.infer<typeof versionSchema>, n: number, by: string) {
+async function buildVersion(q: QuoteDoc, base: Version, b: z.infer<typeof versionSchema>, n: number, by: string) {
+  // Left out, the promo is kept as it was, unless a discount was typed in its place.
+  const useOffer = b.useOffer ?? (b.discount === undefined && !!base.offer);
+  const promo = await promoFor({ useOffer, discount: b.discount, tierId: b.tierId ?? base.tierId }, quoteOwner(q), q.id);
   const input = {
     tierId: b.tierId ?? base.tierId, items: b.items ?? base.items, customLines: b.customLines ?? base.customLines,
-    discount: b.discount ?? base.discount, growthModule: b.growthModule ?? q.growthModule ?? undefined, // their Momentum module makes some add-ons free
+    discount: promo?.discount ?? b.discount ?? (base.offer ? 0 : base.discount), growthModule: b.growthModule ?? q.growthModule ?? undefined, // their Momentum module makes some add-ons free
   };
   const p = priceVersion(input);
   if (b.growthModule) q.growthModule = b.growthModule;
+  // A date carried over from an earlier version may have passed since: it starts again.
+  const carried = base.validUntil && dayIsOver(base.validUntil) ? inThirtyDays() : base.validUntil;
   const v: Version = {
-    n, tierId: input.tierId, items: input.items, customLines: input.customLines, lines: p.lines, discount: input.discount,
+    n, tierId: input.tierId, items: input.items, customLines: input.customLines, lines: p.lines, discount: input.discount, offer: promo?.offer,
     oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion,
     notes: b.notes === null ? undefined : (b.notes ?? base.notes ?? undefined),
-    validUntil: b.validUntil === null ? undefined : (b.validUntil ?? base.validUntil ?? undefined), createdBy: by,
+    validUntil: within(b.validUntil === null ? undefined : (b.validUntil ?? carried), promo?.offer), createdBy: by,
   };
   return { v, needsQuote: p.needsQuote };
 }
@@ -119,9 +140,11 @@ export const postSend: RequestHandler = async (req, res, next) => {
     if (cur.sentAt) throw new HttpError(409, 'version_sent', `Version ${cur.n} was already sent: make a new version to send changes`);
     if (!cur.lines.length) throw new HttpError(422, 'empty_proposal', 'Add at least one line with a price first');
     if (cur.validUntil && dayIsOver(cur.validUntil)) throw new HttpError(422, 'expired_date', 'The “valid until” date has passed');
+    await refuseIfBanned(quoteOwner(q));
     ensureVersions(q);
     const i = q.versions.findIndex((v) => v.n === cur.n);
     q.versions[i]!.sentAt = new Date();
+    if (!cur.validUntil) q.versions[i]!.validUntil = cur.validUntil = inThirtyDays();
     const { token, hash } = newLinkToken();
     q.viewTokenHash = hash;
     q.viewTokenExpiresAt = new Date(Date.now() + LINK_DAYS * 86_400_000);
@@ -130,13 +153,14 @@ export const postSend: RequestHandler = async (req, res, next) => {
     q.set({ acceptedVersion: undefined, acceptance: undefined });
     await q.save();
     const viewUrl = apiUrl(`/api/proposal/${token}`)!;
+    const account = quoteOwner(q).account ?? undefined;
     const email = await notify({
       to: q.contact!.email, template: 'proposal',
       // The template's button points at dashboard_url; here that is the proposal itself.
-      data: { proposal_ref: `${q.number} v${cur.n}`, project_name: proposalTitle(q), proposal_total: jmd(cur.oneTimeTotal), currency: q.currency ?? 'JMD', proposal_expires: cur.validUntil ? day(cur.validUntil) : '', proposal_url: viewUrl, dashboard_url: viewUrl },
-      dedupeKey: `proposal-${q.id}-v${cur.n}`, recipientId: q.clerkUserId ?? undefined,
+      data: { proposal_ref: `${q.number} v${cur.n}`, project_name: proposalTitle(q), proposal_total: jmd(cur.oneTimeTotal), currency: q.currency ?? 'JMD', proposal_expires: day(cur.validUntil), proposal_url: viewUrl, dashboard_url: viewUrl },
+      dedupeKey: `proposal-${q.id}-v${cur.n}`, recipientId: account,
     });
-    await pushNotification(q.clerkUserId ?? undefined, { title: `Proposal ${q.number} is ready`, url: '/portal' }, 'updates');
+    await pushNotification(account, { title: `Proposal ${q.number} is ready`, url: '/portal' }, 'updates');
     await audit(req, 'quote.send', q.id, `${q.number} version ${cur.n} sent to ${q.contact!.email}`);
     res.json({ data: { quote: q, viewUrl, email: email.status } });
   } catch (e) { next(e); }
@@ -194,7 +218,7 @@ export const getProposalPage: RequestHandler = async (req, res, next) => {
     if (!q || !v) return invalidLink(res);
     const facts = [
       ...v.lines.map((l) => ({ label: `${l.name}${l.qty > 1 ? ` × ${l.qty}` : ''}`, value: `${jmd(l.lineTotal)}${l.billing === 'monthly' ? ' /mo' : ''}` })),
-      ...(v.discount ? [{ label: 'Discount', value: `-${jmd(v.discount)}` }] : []),
+      ...(v.discount ? [{ label: discountLabel(v), value: `-${jmd(v.discount)}` }] : []),
       { label: 'One-time total (JMD)', value: jmd(v.oneTimeTotal), strong: true },
       ...(v.monthlyTotal ? [{ label: 'Monthly (JMD)', value: `${jmd(v.monthlyTotal)} /mo`, strong: true }] : []),
     ];
@@ -202,6 +226,7 @@ export const getProposalPage: RequestHandler = async (req, res, next) => {
     const base = { title: proposalTitle(q), facts, secondaryLink: pdf };
     if (q.status === 'accepted' || q.status === 'converted')
       return sendPage(res, 200, { ...base, body: `You accepted version ${q.acceptedVersion} on ${day(q.acceptance?.at ?? new Date())}. Thank you. We’ll be in touch with next steps.` });
+    if (await bannedLink(res, quoteOwner(q))) return;
     if (q.status !== 'proposed') return sendPage(res, 200, { ...base, tone: 'warn', body: `This proposal is ${q.status}. Reply to our email if you’d like to pick it up again.` });
     if (v.validUntil && dayIsOver(v.validUntil)) return sendPage(res, 200, { ...base, tone: 'warn', body: `This proposal was valid until ${day(v.validUntil)}. Reply to our email and we’ll refresh it.` });
     sendPage(res, 200, {
@@ -225,18 +250,24 @@ export const postProposalAccept: RequestHandler = async (req, res, next) => {
     const v = q && shown(q);
     if (!q || !v) return invalidLink(res);
     if (q.status === 'accepted' || q.status === 'converted') return sendPage(res, 200, { title: 'Already accepted', body: 'Thank you. We’ll be in touch with next steps.', link: home });
+    if (await bannedLink(res, quoteOwner(q))) return;
     if (q.status !== 'proposed') return sendPage(res, 409, { title: 'This proposal isn’t open', body: `It is ${q.status}. Reply to our email if you’d like to pick it up again.`, tone: 'warn', link: home });
     if (v.validUntil && dayIsOver(v.validUntil)) return sendPage(res, 409, { title: 'This proposal has expired', body: 'Reply to our email and we’ll refresh it.', tone: 'warn', link: home });
     const b = acceptFormSchema.safeParse(req.body ?? {});
     if (!b.success) return sendPage(res, 422, { title: 'Almost there', body: 'Type your full name and tick the box to accept. Use your browser’s Back button to try again.', tone: 'warn' });
 
     const acceptance = { name: b.data.typedName, ip: req.ip ?? '', userAgent: String(req.get('user-agent') ?? '').slice(0, 300), at: new Date() };
+    if (!(await useHold(v.offer?.holdId, q.id))) return sendPage(res, 409, { title: 'This price isn’t available any more', body: `The ${v.offer?.name ?? 'promo'} was already used on another proposal. Reply to our email and we’ll send you a new one.`, tone: 'warn', link: home });
     // Atomic: only a still-proposed quote with this link can be accepted, so a double submit records once.
     const done = await Quote.findOneAndUpdate(
       { _id: q._id, status: 'proposed', viewTokenHash: q.viewTokenHash },
-      { $set: { status: 'accepted', acceptedVersion: v.n, acceptance } },
+      { $set: { status: 'accepted', acceptedVersion: v.n, acceptance }, $inc: { __v: 1 } },
       { returnDocument: 'after' },
     );
+    if (!done) {
+      const now = await Quote.findById(q._id).select('status').lean();
+      if (now && !['accepted', 'converted'].includes(now.status)) await releaseHold(q.id); // it was withdrawn at the same moment
+    }
     if (!done) return sendPage(res, 200, { title: 'Already accepted', body: 'Thank you. We’ll be in touch with next steps.', link: home });
     // The accepted version becomes the current one (a later unsent draft stays on record, unsent).
     mirror(done, v);

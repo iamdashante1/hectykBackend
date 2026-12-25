@@ -4,6 +4,7 @@ import { audit } from '../lib/audit.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { clerkConfigured, forgetRole } from '../middleware/auth.js';
 import { findUserByEmail, inviteStaff, listStaff, revokeStaffInvitation, setStaffRole } from '../services/identity.js';
+import { isBannedAccount } from '../services/bans.js';
 import { hasClientWork, stopBeingClient, stopStaffAlerts } from '../services/staffAccounts.js';
 
 /**
@@ -42,6 +43,7 @@ export const postStaff: RequestHandler = async (req, res, next) => {
     if (user.role === b.role) throw new HttpError(409, 'unchanged', `${b.email} is already ${b.role === 'admin' ? 'an admin' : 'on the team'}`);
     // Admins and team are never clients, so client work can't come along.
     if (!user.role && await hasClientWork(user.id)) throw new HttpError(409, 'has_client_work', `${b.email} is a client with their own work here, so it can’t be a team account. Use a different email for the team.`);
+    if (await isBannedAccount(user.id)) throw new HttpError(409, 'client_banned', `${b.email} is banned. Lift the ban first.`);
     const s = await setStaffRole(user.id, b.role);
     forgetRole(user.id);
     await stopBeingClient(user.id, b.email);

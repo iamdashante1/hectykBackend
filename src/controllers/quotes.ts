@@ -1,15 +1,18 @@
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import { z } from 'zod';
 import { catalog, priceQuote } from '../catalog/index.js';
 import { checkFit, quoteTriggers } from '../catalog/recommend.js';
 import { HttpError, notFound, unauthorized } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
-import { idParam, isStaff } from '../lib/access.js';
+import { idParam, isStaff, ownerOf } from '../lib/access.js';
+import { canSeeInvoices } from '../middleware/auth.js';
 import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
 import { Retainer } from '../models/Retainer.js';
+import { Membership } from '../models/Team.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
+import { isBannedEmail } from '../services/bans.js';
 import { notify } from '../services/notify.js';
 import { pushNotification } from '../services/push.js';
 import { teamAddress } from '../services/email.js';
@@ -18,6 +21,7 @@ import { notifyStaff } from '../services/push.js';
 import { proposalAccepted } from '../services/projectEmails.js';
 import { requestSchema } from '../schemas/quotes.js';
 import { currentOf, ensureVersions, jmd, latestSent, mirror, versionsOf } from '../services/proposals.js';
+import { quoteOwner, recordEngagement, releaseHold, useHold } from '../services/offers.js';
 import { refuseStaff } from '../services/staffAccounts.js';
 
 /** Handlers for routes/quotes.ts (wiring, paths and middleware live there). */
@@ -37,6 +41,7 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
     const b = requestSchema.parse(req.body);
     // A configurator submission (it carries answers) belongs to a signed-in client; the plain add-on request stays open.
     if (b.answers && !req.principal) throw unauthorized();
+    if (await isBannedEmail(b.email)) throw new HttpError(403, 'account_banned', 'We can’t take a request from this address. Email us if you think this is a mistake.');
     // A repeated submit (double click, retry) returns the quote already made instead of creating a second one.
     if (b.idempotencyKey) {
       const dup = await Quote.findOne({ idempotencyKey: b.idempotencyKey });
@@ -56,10 +61,12 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
       number: formatRef('Q', await nextSeq('quote')),
       tierId: priced.tier.id, lines: priced.lines, oneTimeTotal: priced.oneTimeTotal, monthlyTotal: priced.monthlyTotal,
       catalogVersion: catalog.version, contact: { name: b.name, email: b.email }, message: b.message,
-      clerkUserId: isStaff(req) ? undefined : req.principal?.clerkUserId, // someone on the team trying the configurator isn't a client
+      // The account's, whoever on its team sent it. Someone on our own team trying the configurator isn't a client.
+      ...(req.principal && !isStaff(req) ? { clerkUserId: ownerOf(req), openedBy: req.principal.clerkUserId } : {}),
       estimateKind, answers: b.answers, growthModule: b.growthModule, carePlanId: care?.id, included: priced.included, needsQuote: priced.needsQuote, triggers,
       idempotencyKey: b.idempotencyKey,
     });
+    if (!isStaff(req)) await recordEngagement(req.principal ? { account: ownerOf(req) } : { email: b.email }, 'quote');
     await notifyStaff({ title: `New quote ${quote.number}`, body: `${b.name} · ${priced.tier.name}`, url: `/(app)/proposal/${quote.id}` });
     const to = teamAddress();
     if (to) {
@@ -81,18 +88,20 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
+/** A client's quotes: the account's, or only their own for a member who can't see its prices. */
+const visible = (req: Request) => ({ clerkUserId: ownerOf(req), ...(canSeeInvoices(req.principal) ? {} : { openedBy: req.principal!.clerkUserId }) });
 // Clients see quotes tied to their account; staff see all.
 export const getQuotes: RequestHandler = async (req, res, next) => {
   try {
-    const filter: Record<string, unknown> = isStaff(req) ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: req.principal!.clerkUserId };
+    const filter: Record<string, unknown> = isStaff(req) ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : visible(req);
     res.json({ data: await Quote.find(filter).sort({ createdAt: -1 }).limit(100) });
   } catch (e) { next(e); }
 };
 
 export const getById: RequestHandler = async (req, res, next) => {
   try {
-    const q = await Quote.findById(idParam(req));
-    if (!q || (!isStaff(req) && q.clerkUserId !== req.principal!.clerkUserId)) throw notFound('Quote');
+    const q = await Quote.findOne({ _id: idParam(req), ...(isStaff(req) ? {} : visible(req)) });
+    if (!q) throw notFound('Quote');
     res.json({ data: q });
   } catch (e) { next(e); }
 };
@@ -108,11 +117,17 @@ export const patchByIdStatus: RequestHandler = async (req, res, next) => {
     if (status === 'accepted') {
       ensureVersions(q);
       const v = latestSent(q) ?? currentOf(q);
+      if (!(await useHold(v.offer?.holdId, q.id))) throw new HttpError(409, 'offer_used', 'Their promo was already used on another proposal. Send a version without it.');
       q.acceptedVersion = v.n;
       mirror(q, v);
     }
-    await q.save();
-    await pushNotification(q.clerkUserId ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal' }, 'updates');
+    try { await q.save(); } catch (e) {
+      // Not accepted after all: their promo is free again (unless they accepted online at that moment, which used it on this same proposal).
+      if (status === 'accepted' && !(await Quote.exists({ _id: q._id, status: { $in: ['accepted', 'converted'] } }))) await releaseHold(q.id);
+      throw e;
+    }
+    if (status === 'declined') await releaseHold(q.id);
+    await pushNotification(quoteOwner(q).account ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal' }, 'updates');
     if (status === 'accepted') await proposalAccepted(q);
     await audit(req, 'quote.status', q.id, `${q.number} marked ${status}`);
     res.json({ data: q });
@@ -126,8 +141,10 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     const id = idParam(req);
     const existing = await Quote.findById(id);
     if (!existing) throw notFound('Quote');
-    const owner = existing.clerkUserId || existing.clientId || b.clerkUserId;
-    if (!owner) throw new HttpError(422, 'owner_required', 'This quote is not linked to an account; supply clerkUserId');
+    const person = existing.clerkUserId || existing.clientId || b.clerkUserId;
+    if (!person) throw new HttpError(422, 'owner_required', 'This quote is not linked to an account; supply clerkUserId');
+    // Someone on a client's team: the work belongs to the account they are on.
+    const owner = (await Membership.findOne({ memberId: person }).select('ownerId').lean())?.ownerId ?? person;
     await refuseStaff({ id: owner });
     const refused = new HttpError(409, 'invalid_state', 'Only an accepted quote that has not been converted can be converted');
     if (existing.status !== 'accepted') throw refused;
@@ -136,12 +153,12 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     // The version the client accepted (old quotes without versions: their own lines).
     const v = versionsOf(existing).find((x) => x.n === existing.acceptedVersion) ?? currentOf(existing);
     const contact = existing.contact!;
-    const lineItems = invoiceLines(v.lines.filter((l) => l.billing === 'one-time'), v.discount);
+    const lineItems = invoiceLines(v.lines.filter((l) => l.billing === 'one-time'), v.discount, v.offer?.name ?? 'discount');
     if (!lineItems.length) throw new HttpError(422, 'nothing_to_invoice', 'This proposal has no one-time lines to invoice. Set up its monthly billing as a retainer instead');
     // Everything that can be refused has been: from here the status is what stops a second conversion.
-    const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { status: 'converted' }, { returnDocument: 'after' });
+    const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { $set: { status: 'converted', ...(existing.clerkUserId ? { clerkUserId: owner } : {}) }, $inc: { __v: 1 } }, { returnDocument: 'after' });
     if (!q) throw refused;
-    const undo: (() => Promise<unknown>)[] = [() => Quote.updateOne({ _id: id }, { $set: { status: 'accepted' }, $unset: { invoiceId: 1, projectId: 1 } })];
+    const undo: (() => Promise<unknown>)[] = [() => Quote.updateOne({ _id: id }, { $set: { status: 'accepted' }, $unset: { invoiceId: 1, projectId: 1 }, $inc: { __v: 1 } })];
     try {
       const invoice = await Invoice.create({
         number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: contact.name, clientEmail: contact.email, currency: q.currency,
@@ -178,7 +195,7 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
  * One-time proposal lines as invoice lines in minor units. Invoice lines can't be negative, so a discount is taken off the
  * lines in order and each line it touches says so; the total still equals the accepted one-time total.
  */
-export function invoiceLines(lines: { name: string; qty: number; lineTotal: number }[], discount: number) {
+export function invoiceLines(lines: { name: string; qty: number; lineTotal: number }[], discount: number, label = 'discount') {
   let left = discount;
   const out: { description: string; quantity: number; unitAmount: number }[] = [];
   for (const l of lines) {
@@ -186,7 +203,7 @@ export function invoiceLines(lines: { name: string; qty: number; lineTotal: numb
     left -= off;
     const name = l.qty > 1 ? `${l.name} × ${l.qty}` : l.name;
     if (off > 0 && off === l.lineTotal) continue; // fully covered by the discount: nothing to bill for it
-    out.push({ description: off ? `${name} (less ${jmd(off)} discount)` : name, quantity: 1, unitAmount: (l.lineTotal - off) * 100 });
+    out.push({ description: off ? `${name} (less ${jmd(off)} ${label})` : name, quantity: 1, unitAmount: (l.lineTotal - off) * 100 });
   }
   return out;
 }

@@ -3,6 +3,7 @@ import { Closure } from '../models/Closure.js';
 import { EmailLog, NEVER_AGAIN } from '../models/EmailLog.js';
 import { Preference } from '../models/Work.js';
 import type { Sender } from '../schemas/projectEmails.js';
+import { mayEmail } from './bans.js';
 import { sendTemplate, type SendResult } from './email.js';
 
 export type EmailCategory = 'updates' | 'meetings' | 'invoices';
@@ -39,6 +40,7 @@ export async function notify(opts: { to: string; template: string; data: Record<
     if (await EmailLog.exists({ dedupeKey: opts.dedupeKey, status: 'accepted' })) return { status: 'skipped', reason: 'already sent' };
     const r: SendResult = (await optedOut(opts.recipientId, opts.template))
       ? { status: 'skipped', reason: 'opted out' }
+      : !(await mayEmail(opts.to, opts.recipientId, opts.template)) ? { status: 'skipped', reason: 'banned' }
       : await sendTemplate({ to: opts.to, template: opts.template, data: opts.data, ...(opts.replyTo ? { replyTo: opts.replyTo } : {}), ...(opts.sender ? { sender: opts.sender } : {}), idempotencyKey: opts.dedupeKey, logged: true });
     const gone = r.status === 'accepted' || (r.status === 'skipped' && r.reason === 'opted out') || NEVER_AGAIN.test(opts.template);
     await EmailLog.updateOne(
@@ -58,6 +60,7 @@ export function sentOrThrow(r: SendResult): { status: 'accepted' } | { status: '
   if (r.status === 'failed') throw new HttpError(502, 'email_failed', 'The email could not be sent. Please try again.');
   if (r.reason === 'already sent') throw new HttpError(409, 'already_sent', 'This email was already sent');
   if (r.reason === 'opted out') return { status: 'opted_out' };
+  if (r.reason === 'banned') throw new HttpError(409, 'client_banned', 'This client is banned, so nothing was sent.');
   throw new HttpError(503, 'not_configured', 'Email is not set up on the server');
 }
 

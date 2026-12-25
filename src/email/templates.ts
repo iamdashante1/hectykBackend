@@ -56,7 +56,7 @@ function dropEmptyRows(t: Template, data: Record<string, string>): Template {
   };
   const blocks = t.blocks.map((b) =>
     b[0] === 'panel' || b[0] === 'meeting' ? [b[0], (b[1] as Row[]).filter(keep), ...b.slice(2)] : b,
-  );
+  ).filter((b) => b[0] !== 'panel' || (b[1] as Row[]).length); // nothing left in it: no empty box
   return { ...t, blocks };
 }
 

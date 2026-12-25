@@ -14,7 +14,10 @@ export type Line = Omit<QuoteLine, 'kind'> & { kind: QuoteLine['kind'] | 'custom
 export interface Version {
   n: number; tierId: string; items: { id: string; qty: number }[]; customLines: CustomLine[]; lines: Line[]; discount: number;
   oneTimeTotal: number; monthlyTotal: number; catalogVersion: number; notes?: string | null; validUntil?: Date | null; createdBy?: string | null; sentAt?: Date | null; createdAt?: Date | null;
+  offer?: { holdId?: string | null; name?: string | null; until?: Date | null } | null;
 }
+/** A promo is shown by its name; anything else is a plain discount. */
+export const discountLabel = (v: Version) => v.offer?.name || 'Discount';
 
 export function priceVersion(v: VersionInput) {
   const ev = evaluate(v.tierId, v.items, { growthModule: v.growthModule });
@@ -102,7 +105,7 @@ export function renderProposalPdf(q: QuoteDoc, v: Version): Promise<Buffer> {
     };
     row('Item', 'Qty', 'Amount (JMD)', { bold: true, color: muted });
     for (const l of v.lines) row(`${l.name}${l.billing === 'monthly' ? ' (monthly)' : ''}`, String(l.qty), `${jmd(l.lineTotal)}${l.billing === 'monthly' ? ' /mo' : ''}`);
-    if (v.discount) row('Discount', '', `-${jmd(v.discount)}`);
+    if (v.discount) row(discountLabel(v), '', `-${jmd(v.discount)}`);
     doc.moveDown(0.4);
     row('One-time total', '', jmd(v.oneTimeTotal), { bold: true });
     if (v.monthlyTotal) row('Monthly', '', `${jmd(v.monthlyTotal)} /mo`, { bold: true });

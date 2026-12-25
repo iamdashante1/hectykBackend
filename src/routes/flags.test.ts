@@ -59,12 +59,13 @@ describe('server flags', () => {
     await set('support', { on: 'no' }).expect(422);
     expect((await set('support', { on: false, message: 'x'.repeat(201) })).status).toBe(422);
   });
-  it('tells the public what is on, without who changed it or the automatic ones', async () => {
-    await set('meetings', { on: false, message: 'private words' }).expect(200);
+  it('tells the public what is on, and the words for what is off, without who changed it or the automatic ones', async () => {
+    await set('meetings', { on: false, message: 'Back in May.' }).expect(200);
     const r = await request(app).get('/api/flags').expect(200);
     expect(r.body.data).toMatchObject({ meetings: false, support: true });
     expect(r.body.data).not.toHaveProperty('invoice-reminders');
-    expect(r.text).not.toMatch(/boss|private/);
+    expect(r.body.meta.messages).toEqual({ meetings: 'Back in May.' });
+    expect(r.text).not.toMatch(/boss/);
   });
   it('keeps a custom message, and forgets it when it is emptied', async () => {
     const off = async () => (await request(app).post('/api/support').set(client).send({})).body.error;

@@ -12,6 +12,7 @@ export const FLAGS = {
   enquiries: { group: 'Website', label: 'Contact form', about: 'New enquiries from the website', off: 'We aren’t taking enquiries through the website right now. Please email us instead.' },
   quotes: { group: 'Website', label: 'Quote requests', about: 'Asking for a quote from the pricing tools', off: 'We aren’t taking quote requests right now. Please check back soon.' },
   'newsletter-signup': { group: 'Website', label: 'Newsletter sign-up', about: 'The sign-up form on the website', off: 'Newsletter sign-up is closed for now. Please check back soon.' },
+  promotions: { group: 'Website', label: 'Promotions', about: 'The running promo on the website, in the portal and for new enquiries. Discounts people already hold still count.' },
   'project-requests': { group: 'Client portal', label: 'New project requests', about: 'Clients sending a brief', off: 'We aren’t taking new project requests right now. Send us a support message if it’s urgent.' },
   meetings: { group: 'Client portal', label: 'Meeting requests', about: 'Clients asking for a meeting. You can still schedule them.', off: 'Meeting requests are paused right now. Please check back soon.' },
   support: { group: 'Client portal', label: 'Support requests', about: 'Clients opening a new request', off: 'Support requests are paused right now. Please email us instead.' },

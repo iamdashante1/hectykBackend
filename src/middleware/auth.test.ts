@@ -10,7 +10,8 @@ vi.mock('@clerk/express', () => ({
 }));
 let closure: { state: string; closesAt: Date } | null = null;
 vi.mock('../models/Closure.js', () => ({ Closure: { findOne: () => ({ select: () => ({ lean: async () => closure }) }) } }));
-vi.mock('../models/Team.js', () => ({ Membership: { findOne: () => ({ lean: async () => null }) } }));
+vi.mock('../models/Ban.js', () => ({ Ban: { find: () => ({ select: () => ({ lean: async () => [] }) }) } }));
+vi.mock('../models/Team.js', () => ({ Membership: { findOne: () => ({ lean: async () => null, select: () => ({ lean: async () => null }) }) } }));
 
 let auth: typeof import('./auth.js');
 beforeAll(async () => {

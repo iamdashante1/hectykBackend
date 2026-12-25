@@ -7,6 +7,7 @@ import { sendPage } from '../lib/page.js';
 import { apiUrl, hashToken, linkTokenShape, newLinkToken } from '../lib/tokens.js';
 import { Contract } from '../models/Admin.js';
 import { FileAsset } from '../models/FileAsset.js';
+import { bannedLink, refuseIfBanned } from '../services/bans.js';
 import { hashStoredFile, privateFileUrl } from '../services/fileBytes.js';
 import { day, notify } from '../services/notify.js';
 import { notifyStaff } from '../services/push.js';
@@ -48,6 +49,7 @@ export const postContractSend: RequestHandler = async (req, res, next) => {
     if (!c.fileId) throw new HttpError(422, 'contract_file_missing', 'Attach the contract PDF before sending it');
     const f = await FileAsset.findById(c.fileId).catch(() => null);
     if (!f) throw new HttpError(422, 'contract_file_missing', 'The attached contract file no longer exists');
+    await refuseIfBanned({ account: c.clientId, email: b.signerEmail });
     if (f.clerkUserId !== c.clientId) throw new HttpError(422, 'contract_file_mismatch', 'The attached file belongs to a different client');
     c.documentHash = await hashStoredFile(f);
     c.signer = { name: b.signerName, email: b.signerEmail };
@@ -64,6 +66,7 @@ export const postContractResend: RequestHandler = async (req, res, next) => {
     const c = await Contract.findById(idParam(req));
     if (!c) throw notFound('Contract');
     if (c.status !== 'sent' || !c.documentHash || !c.signer?.email) throw new HttpError(409, 'invalid_state', 'Only a contract sent for online signature can be resent');
+    await refuseIfBanned({ account: c.clientId, email: c.signer.email });
     res.json(await issueLink(req, c, 'resent'));
   } catch (e) { next(e); }
 };
@@ -82,6 +85,7 @@ export const getSign: RequestHandler = async (req, res, next) => {
   try {
     const c = await contractForToken(req.params.token);
     if (!c || c.status !== 'sent' || !c.signTokenExpiresAt || c.signTokenExpiresAt < new Date()) return invalidLink(res);
+    if (await bannedLink(res, { account: c.clientId, email: c.signer?.email })) return;
     const f = c.fileId ? await FileAsset.findById(c.fileId).catch(() => null) : null;
     if (!f) return sendPage(res, 410, { title: 'This contract isn’t available', body: 'The document was removed. Reply to our email and we’ll sort it out.', tone: 'warn', link: home });
     if (!c.viewedAt) { c.viewedAt = new Date(); await c.save(); }
@@ -107,6 +111,7 @@ export const postSign: RequestHandler = async (req, res, next) => {
     if (!c) return invalidLink(res);
     if (c.status === 'signed') return sendPage(res, 200, { title: 'Already signed', body: `“${c.title}” was signed on ${day(c.signedAt!)}. A confirmation was emailed to you.`, link: home });
     if (c.status !== 'sent' || !c.signTokenExpiresAt || c.signTokenExpiresAt < new Date()) return invalidLink(res);
+    if (await bannedLink(res, { account: c.clientId, email: c.signer?.email })) return;
     const b = signFormBody.safeParse(req.body ?? {});
     if (!b.success) return sendPage(res, 422, { title: 'Almost there', body: 'Type your full name and tick the box to sign. Use your browser’s Back button to try again.', tone: 'warn' });
     const f = c.fileId ? await FileAsset.findById(c.fileId).catch(() => null) : null;

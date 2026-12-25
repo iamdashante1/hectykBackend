@@ -20,6 +20,8 @@ const versionSchema = new Schema(
     customLines: { type: [new Schema({ name: String, unitPrice: Number, qty: Number, billing: { type: String, enum: ['one-time', 'monthly'] } }, { _id: false })], default: [] },
     lines: { type: [lineSchema], required: true },
     discount: { type: Number, default: 0 }, // whole JMD off the one-time total
+    // The promo behind the discount, if that is what it is (services/offers.ts): shown by name, and used up when this is accepted.
+    offer: { type: new Schema({ holdId: String, name: String, until: Date }, { _id: false }), default: undefined },
     oneTimeTotal: { type: Number, required: true },
     monthlyTotal: { type: Number, required: true },
     catalogVersion: { type: Number, required: true },
@@ -61,12 +63,14 @@ const quoteSchema = new Schema(
     idempotencyKey: { type: String, index: { unique: true, sparse: true } },
     contact: { name: { type: String, required: true, trim: true, maxlength: 120 }, email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 } },
     message: { type: String, trim: true, maxlength: 3000 },
-    clerkUserId: { type: String, index: true }, // set only when the sender was signed in
+    clerkUserId: { type: String, index: true }, // the account, when the sender was signed in (a team member's is the owner's)
+    openedBy: String, // who on the account sent it
     status: { type: String, enum: ['requested', 'proposed', 'accepted', 'declined', 'expired', 'converted'], default: 'requested', index: true },
     invoiceId: { type: Schema.Types.ObjectId, ref: 'Invoice' },
     projectId: { type: Schema.Types.ObjectId, ref: 'Project' },
   },
-  { timestamps: true },
+  // A save made from an old copy is refused (409 `changed`). Updates that skip save() must add 1 to __v themselves.
+  { timestamps: true, optimisticConcurrency: true },
 );
 
 quoteSchema.set('toJSON', { transform: (_d, r: Record<string, unknown>) => { delete r.viewTokenHash; return r; } });

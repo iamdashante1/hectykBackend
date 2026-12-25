@@ -2,6 +2,7 @@ import express, { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { getIssuePage } from '../controllers/newsletter.js';
 import { getPublicFlags } from '../controllers/flags.js';
+import { getOffers } from '../controllers/offers.js';
 import * as c from '../controllers/public.js';
 import { getMeetingCalendar } from '../controllers/desk.js';
 import * as signing from '../controllers/signing.js';
@@ -17,6 +18,7 @@ const unsubLimit = rateLimit({ windowMs: 60_000, limit: process.env.VITEST ? 100
 
 export const publicRouter = Router();
 publicRouter.get('/flags', getPublicFlags); // which features are on (services/flags.ts)
+publicRouter.get('/offers', getOffers); // promos running and to come (services/offers.ts)
 publicRouter.post('/inquiries', formLimit, whenOn('enquiries'), c.postInquiries);
 publicRouter.post('/newsletter', formLimit, whenOn('newsletter-signup'), c.postNewsletter);
 publicRouter.get('/newsletter/issues/:id', unsubLimit, getIssuePage);

@@ -15,6 +15,7 @@ import { Retainer } from '../models/Retainer.js';
 import { Membership } from '../models/Team.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 import { findUserByEmail, hasVerifiedEmail } from './identity.js';
+import { moveHolds } from './offers.js';
 import { notifyStaff } from './push.js';
 import { invitationFor } from './teamInvites.js';
 
@@ -51,6 +52,7 @@ export async function moveRecords(from: string, to: string): Promise<number> {
     ...([Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<{ clientId: string }>[])
       .map((M) => M.updateMany({ clientId: from }, { $set: { clientId: to } })),
   ]);
+  await moveHolds(from, to);
   return moved.reduce((n, r) => n + r.modifiedCount, 0);
 }
 

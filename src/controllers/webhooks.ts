@@ -9,6 +9,7 @@ import { sendClerkEmail } from '../services/clerkEmails.js';
 import { flagOn } from '../services/flags.js';
 import { moveSubscription, subscribeAccount } from '../services/newsletter.js';
 import { forgetUser } from '../services/accounts.js';
+import { banIfKnown } from '../services/bans.js';
 import { claimByEmail } from '../services/projectClaims.js';
 import { isStaffRole, stopBeingClient, stopStaffAlerts } from '../services/staffAccounts.js';
 
@@ -28,6 +29,8 @@ export const postClerk: RequestHandler = async (req, res, next) => {
       const verified = primary?.verification?.status === 'verified';
       // Clients get the newsletter from the start and can turn it off (Settings, or any issue). Studio staff don't.
       const staff = isStaffRole(u.public_metadata);
+      // A banned client starting again with the same address: no welcome, no newsletter, and nothing handed over.
+      if (primary && verified && !staff && await banIfKnown(u.id, primary.email_address)) return void res.status(204).end();
       if (primary && verified && !staff && (await flagOn('newsletter-new-accounts'))) await subscribeAccount(u.id, primary.email_address);
       if (primary && verified && !staff) await claimByEmail(req, u.id, primary.email_address);
       // The welcome email is about the client portal, which staff don't use.
@@ -46,7 +49,10 @@ export const postClerk: RequestHandler = async (req, res, next) => {
       if (isStaffRole(evt.data.public_metadata)) await stopBeingClient(evt.data.id, p?.email_address);
       else {
         await stopStaffAlerts(evt.data.id); // access taken away in Clerk itself
-        if (p?.verification?.status === 'verified') await moveSubscription(evt.data.id, p.email_address);
+        if (p?.verification?.status === 'verified') {
+          await banIfKnown(evt.data.id, p.email_address);
+          await moveSubscription(evt.data.id, p.email_address);
+        }
       }
     }
     if (evt.type === 'email.created') await sendClerkEmail(evt.data);

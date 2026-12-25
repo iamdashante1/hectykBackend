@@ -2,6 +2,7 @@ import { clerkClient, clerkMiddleware, getAuth } from '@clerk/express';
 import type { RequestHandler } from 'express';
 import { env } from '../config/env.js';
 import { forbidden, HttpError, unauthorized } from '../lib/errors.js';
+import { Ban } from '../models/Ban.js';
 import { Closure } from '../models/Closure.js';
 import { Membership } from '../models/Team.js';
 
@@ -21,6 +22,8 @@ export interface Principal {
   projectIds?: string[];
   /** Set while the person has asked to delete their account and can still keep it. */
   closesAt?: Date;
+  /** Set while the person, or the account whose team they're on, is banned. They get only what banned() below allows. */
+  ban?: { whole: boolean; reason: string; since: Date };
 }
 declare module 'express-serve-static-core' {
   interface Request { principal?: Principal }
@@ -83,6 +86,21 @@ async function closing(p: Principal): Promise<{ closed: boolean; closesAt: Date 
 }
 
 /**
+ * The lock on a banned client (services/bans.ts), read on every request so it works at once. `whole`: the account itself is
+ * banned, not only this member of its team. The reason is for the person it's about, so their team doesn't see it.
+ */
+async function banned(p: Principal): Promise<Principal['ban'] | null> {
+  if (p.role !== 'client') return null;
+  const found = await Ban.find({ clerkUserId: { $in: [p.clerkUserId, ...(p.ownerId ? [p.ownerId] : [])] } }).select('clerkUserId reason createdAt').lean();
+  const b = found.find((x) => x.clerkUserId === p.clerkUserId) ?? found[0];
+  return b ? { whole: !p.ownerId || b.clerkUserId === p.ownerId, reason: b.clerkUserId === p.clerkUserId ? b.reason : '', since: b.createdAt } : null;
+}
+/** All a banned person can do: hear that they are, and (the owner) read what they owe. Anything not named here is refused. */
+const openWhenBanned = (req: Parameters<RequestHandler>[0], p: Principal) =>
+  req.method === 'GET' && ((req.baseUrl === '/api/me' && req.path === '/') || (req.baseUrl === '/api/invoices' && !p.ownerId));
+const suspended = () => new HttpError(403, 'account_banned', 'This account is suspended');
+
+/**
  * Resolves the principal from the verified session. Role comes ONLY from Clerk (publicMetadata.role, set server-side),
  * via the signed session claim or a server-side lookup, never from client input. Default is least-privilege 'client'.
  */
@@ -102,6 +120,11 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
         if (m.role !== 'admin' && m.allProjects === false) p.projectIds = (m.projectIds ?? []).map(String);
       } else p.orgRole = 'owner';
     }
+    const b = await banned(p);
+    if (b) {
+      if (!openWhenBanned(req, p)) return next(suspended());
+      p.ban = b;
+    }
     req.principal = p;
     next();
   } catch (e) { next(e); }
@@ -116,7 +139,11 @@ export const optionalAuth: RequestHandler = async (req, _res, next) => {
   if (clerkConfigured) {
     try {
       const p = await resolvePrincipal(req);
-      if (p && !(await closing(p))) req.principal = p; // a closing account is treated like any visitor
+      if (p && !(await closing(p))) { // a closing account is treated like any visitor
+        const m = p.role === 'client' ? await Membership.findOne({ memberId: p.clerkUserId }).select('ownerId').lean() : null;
+        if (await banned({ ...p, ...(m ? { ownerId: m.ownerId } : {}) })) return next(suspended());
+        req.principal = p;
+      }
     } catch { /* unauthenticated */ }
   }
   next();

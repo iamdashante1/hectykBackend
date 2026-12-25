@@ -125,7 +125,7 @@ describe('expenses and export', () => {
     const csv = await request(app).get('/api/staff/reports/export.csv').set(staff);
     expect(csv.status).toBe(200);
     expect(csv.headers['content-type']).toMatch(/text\/csv/);
-    expect(csv.text.split('\n')[0]).toBe('date,type,reference,party,description,amount,currency,status');
+    expect(csv.text.split('\n')[0]).toBe('date,type,reference,party,description,amount,currency,status,paid on');
     expect(csv.text).toContain('"Figma, Inc."'); // commas are quoted
     expect(csv.text).toContain('-4500.00');
     expect((await auditFor(x.body.data._id))[0].action).toBe('expense.create');
@@ -227,7 +227,7 @@ describe('portal offline: clients without accounts', () => {
     expect(link.body.data.records).toBeGreaterThanOrEqual(2);
     expect((await request(app).get('/api/projects?clientId=user_villas').set(team)).body.data[0].name).toBe('Villa booking site');
     expect((await request(app).get('/api/tasks?clientId=user_villas').set(team)).body.data).toHaveLength(1);
-    expect((await request(app).post(`/api/staff/clients/${c.id}/link`).set(team).send({ clerkUserId: 'user_villas' })).status).toBe(409);
+    expect((await request(app).post(`/api/staff/clients/${c.id}/link`).set(team).send({ clerkUserId: 'user_villas' })).body.data.records).toBe(0); // the same account again: nothing left to move
     expect((await request(app).get('/api/staff/clients').set(team)).body.data.map((x: { id: string }) => x.id)).not.toContain(c.id); // linked ones leave the list
   });
 });

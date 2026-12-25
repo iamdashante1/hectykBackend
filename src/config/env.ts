@@ -36,6 +36,8 @@ const schema = z.object({
   INQUIRY_RESPONSE_WINDOW: z.string().max(60).optional(),
   // The feedback form (https). Set it and clients are asked, once, two weeks after their launch date. Unset => nobody is asked.
   FEEDBACK_URL: z.string().url().startsWith('https://').optional(),
+  // Netlify's build hook for the website (jobs/siteRebuild.ts). Secret: whoever has it can start builds. Unset => no automatic rebuilds.
+  NETLIFY_BUILD_HOOK: z.string().url().startsWith('https://api.netlify.com/build_hooks/').optional(),
   // Whether the client portal (website /portal) is live. While it isn't, emails and redirects avoid portal links, clients can
   // exist without an account.
   PORTAL_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),

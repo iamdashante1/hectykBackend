@@ -6,7 +6,9 @@ import { isStaff, limitedProjects, ownerOf } from '../lib/access.js';
 import { INVITE_DAYS, Invitation, MAX_SEATS, Membership, RESEND_GAP_MS, TeamEvent, inviteExpiry, inviteState } from '../models/Team.js';
 import { Meeting, SupportRequest } from '../models/Desk.js';
 import { DeliveryItem, Project } from '../models/Work.js';
+import { FileAsset } from '../models/FileAsset.js';
 import { Invoice } from '../models/Invoice.js';
+import { Quote } from '../models/Quote.js';
 import { describeUsers, getUserEmail, hasPassword, isOnboarded, passwordMatches, searchUsers } from '../services/identity.js';
 import { describeLocalClients, searchLocalClients } from '../services/clients.js';
 import { Onboarding } from '../models/Work.js';
@@ -17,6 +19,8 @@ import { audit } from '../lib/audit.js';
 import { requiredVariables } from '../email/templates.js';
 import { Testimonial } from '../models/Testimonial.js';
 import { Closure } from '../models/Closure.js';
+import { Ban } from '../models/Ban.js';
+import { banIfKnown, isBannedAccount, isBannedEmail } from '../services/bans.js';
 import * as closure from '../services/closure.js';
 import { transferAccount } from '../services/accounts.js';
 import { canSeeInvoices } from '../middleware/auth.js';
@@ -51,8 +55,15 @@ const access = (m: { canBill?: boolean | null; role?: string | null; allProjects
   allProjects: m.role === 'admin' || m.allProjects !== false, projectIds: (m.projectIds ?? []).map(String),
 });
 
-/** Someone with their own projects or invoices is never moved onto a team, so no one loses data by being invited. */
+/** Projects or invoices of their own: an account is never handed to them. */
 const hasOwnWork = async (id: string) => (await Promise.all([Project.exists({ clerkUserId: id }), Invoice.exists({ clerkUserId: id })])).some(Boolean);
+/** Anything of their own that joining a team would hide from them. Finished conversations and past meetings don't count. */
+const hasOwnRecords = async (id: string) => (await hasOwnWork(id)) || (await Promise.all([
+  Quote.exists({ $or: [{ clerkUserId: id }, { clientId: id, 'versions.sentAt': { $exists: true } }], status: { $in: ['requested', 'proposed', 'accepted'] } }),
+  FileAsset.exists({ clerkUserId: id }),
+  SupportRequest.exists({ clerkUserId: id, status: 'open' }),
+  Meeting.exists({ clerkUserId: id, $or: [{ status: 'requested' }, { status: 'confirmed', startsAt: { $gt: new Date() } }] }),
+])).some(Boolean);
 const inviteDays = () => new Date(Date.now() + INVITE_DAYS * 86_400_000);
 const longDay = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -64,17 +75,21 @@ export const getMe: RequestHandler = async (req, res, next) => {
   try {
     const p = req.principal!;
     if (p.closesAt) return void res.json({ data: { userId: p.clerkUserId, role: p.role, orgRole: p.orgRole, ownerId: ownerOf(req), closesAt: p.closesAt } });
+    const suspendedAs = (ban: NonNullable<typeof p.ban>) => ({ userId: p.clerkUserId, role: p.role, orgRole: p.orgRole, ownerId: ownerOf(req), invoices: p.orgRole === 'owner', ban });
+    if (p.ban) return void res.json({ data: suspendedAs(p.ban) });
     let invitation: Record<string, unknown> | undefined, matched = false;
     if (p.role === 'client' && p.orgRole === 'owner') {
       const email = await getUserEmail(p.clerkUserId);
-      const invite = email ? await invitationFor(email) : null;
+      if (await banIfKnown(p.clerkUserId, email)) return void res.json({ data: suspendedAs({ whole: true, reason: (await Ban.findOne({ clerkUserId: p.clerkUserId }).select('reason').lean())?.reason ?? '', since: new Date() }) });
+      let invite = email ? await invitationFor(email) : null;
+      if (invite && await isBannedAccount(invite.ownerId)) invite = null; // nobody can join it for now
       // Someone we already work with, using the email we have for them: their projects are here before the first screen is.
       matched = await claimByEmail(req, p.clerkUserId, email);
       if (invite) {
-        if (invite.status !== 'blocked' && await hasOwnWork(p.clerkUserId)) {
+        if (invite.status !== 'blocked' && await hasOwnRecords(p.clerkUserId)) {
           invite.status = 'blocked';
           await invite.save();
-          await pushNotification(invite.ownerId, { title: `${email} can’t join your team`, body: 'They already have their own projects or invoices with Hectyk. Invite a different email address for them.', url: '/portal/team' });
+          await pushNotification(invite.ownerId, { title: `${email} can’t join your team`, body: 'They already have their own work with Hectyk. Invite a different email address for them.', url: '/portal/team' });
         }
         const people = await describeUsers([invite.ownerId, invite.invitedBy]);
         invitation = {
@@ -150,10 +165,11 @@ export const postInviteAccept: RequestHandler = async (req, res, next) => {
     const state = inviteState(invite);
     if (state === 'expired') throw new HttpError(410, 'expired', 'This invitation has expired. Ask for a new one.');
     if (state === 'declined') throw new HttpError(409, 'invalid_state', 'You declined this invitation. Ask for a new one.');
-    if (state === 'blocked' || await hasOwnWork(me)) {
+    if (state === 'blocked' || await hasOwnRecords(me)) {
       await Invitation.updateOne({ _id: invite._id }, { $set: { status: 'blocked' } });
-      throw new HttpError(409, 'has_own_work', 'You already have your own projects or invoices with Hectyk, so this account can’t join a team.');
+      throw new HttpError(409, 'has_own_work', 'You already have your own work with Hectyk, so this account can’t join a team.');
     }
+    if (await isBannedAccount(invite.ownerId)) throw new HttpError(410, 'expired', 'Nobody can join this account at the moment.');
     if (await Closure.exists({ clerkUserId: invite.ownerId })) throw new HttpError(410, 'expired', 'This account is closing, so nobody can join it.');
     try {
       await Membership.create({ ownerId: invite.ownerId, memberId: me, email });
@@ -237,6 +253,7 @@ export const postTeamInvites: RequestHandler = async (req, res, next) => {
     const owner = ownerOf(req);
     if (email === (await getUserEmail(owner))?.toLowerCase()) throw new HttpError(422, 'invalid', 'That is your own email address');
     await refuseStaff({ email }, 'That address can’t be added to a team. Use a different one.');
+    if (await isBannedEmail(email)) throw new HttpError(409, 'cannot_invite', 'That address can’t be added to a team. Use a different one.');
     if (await Membership.exists({ ownerId: owner, email })) throw new HttpError(409, 'duplicate', 'That person is already on your team');
     if (await seatsTaken(owner) >= MAX_SEATS) throw new HttpError(409, 'seats_full', `A team can have up to ${MAX_SEATS} people`);
     const now = new Date();
@@ -258,7 +275,7 @@ export const postTeamInvitesResend: RequestHandler = async (req, res, next) => {
     const owner = ownerOf(req);
     const invite = await Invitation.findOne({ _id: req.params.id, ownerId: owner }).catch(() => null);
     if (!invite) throw new HttpError(404, 'not_found', 'Invitation not found');
-    if (invite.status === 'blocked') throw new HttpError(409, 'has_own_work', 'They already have their own projects or invoices with Hectyk. Invite a different email address.');
+    if (invite.status === 'blocked') throw new HttpError(409, 'has_own_work', 'They already have their own work with Hectyk. Invite a different email address.');
     if (Date.now() - (invite.sentAt ?? invite.createdAt!).getTime() < RESEND_GAP_MS) throw new HttpError(429, 'too_soon', 'This invitation was sent a few minutes ago. Try again later.');
     if (inviteState(invite) !== 'pending' && await seatsTaken(owner) >= MAX_SEATS) throw new HttpError(409, 'seats_full', `A team can have up to ${MAX_SEATS} people`);
     invite.set({ status: 'pending', answeredAt: undefined, sentAt: new Date(), expiresAt: inviteDays(), sends: (invite.sends ?? 1) + 1 });
@@ -385,6 +402,7 @@ export const postTeamTransfer: RequestHandler = async (req, res, next) => {
     const m = await Membership.findOne({ memberId, ownerId: from });
     if (!m) throw new HttpError(404, 'not_found', 'Team member not found');
     if (await Closure.exists({ clerkUserId: memberId })) throw new HttpError(409, 'closing', 'They are deleting their own login, so the account can’t be moved to them.');
+    if (await isBannedAccount(memberId)) throw new HttpError(409, 'suspended', 'Their login is suspended, so the account can’t be moved to them.');
     if (await hasOwnWork(memberId)) throw new HttpError(409, 'has_own_work', 'They have their own projects or invoices, so the account can’t be moved to them.');
     const fromEmail = (await getUserEmail(from)) ?? '';
     if (!fromEmail) throw new HttpError(503, 'unavailable', 'We couldn’t look up your account just now. Try again in a minute.');
@@ -460,7 +478,8 @@ export const getStaffClients: RequestHandler = async (req, res, next) => {
     // Portal accounts (Clerk) plus clients without an account, one list.
     const q = String(req.query.q ?? '').slice(0, 100);
     const [accounts, local] = await Promise.all([searchUsers(q), searchLocalClients(q)]);
-    res.json({ data: [...accounts, ...local] });
+    const all = [...accounts, ...local], stopped = new Set(await Ban.distinct('clerkUserId'));
+    res.json({ data: all.map((c) => (stopped.has(c.id) ? { ...c, banned: true } : c)) });
   } catch (e) { next(e); }
 };
 

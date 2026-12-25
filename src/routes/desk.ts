@@ -9,6 +9,7 @@ export const supportRouter = Router();
 supportRouter.use(requireAuth);
 supportRouter.post('/', clientsOnly, whenOn('support'), c.postSupport);
 supportRouter.get('/', c.getSupport);
+supportRouter.get('/:id', c.getSupportById);
 supportRouter.post('/:id/replies', whenOn('support'), c.postSupportByIdReplies);
 supportRouter.post('/:id/resolve', requireRole('admin', 'team'), c.postByIdResolve);
 
@@ -24,6 +25,7 @@ export const meetingsRouter = Router();
 meetingsRouter.use(requireAuth);
 meetingsRouter.post('/', clientsOnly, whenOn('meetings'), c.postMeetings);
 meetingsRouter.get('/', c.getMeetings);
+meetingsRouter.get('/:id', c.getMeetingsById);
 meetingsRouter.post('/schedule', requireRole('admin', 'team'), notForStaff, c.postMeetingsSchedule);
 meetingsRouter.post('/:id/confirm', requireRole('admin', 'team'), c.postMeetingsByIdConfirm);
 meetingsRouter.post('/:id/follow-up', requireRole('admin', 'team'), c.postMeetingsByIdFollowUp);

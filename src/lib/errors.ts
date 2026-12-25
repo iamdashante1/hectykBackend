@@ -26,6 +26,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   // Refused before our code ran: broken JSON, a body that's too large.
   const status = err instanceof URIError ? 400 : err?.expose === true ? Number(err.status) : 0; // `expose`: Express made it, not a service we called
   if (status >= 400 && status < 500) return void res.status(status).json({ error: { code: status === 413 ? 'too_large' : 'bad_request', message: status === 413 ? 'That is too large to send' : 'The request could not be read' } });
+  // Someone else changed it between our reading and saving it.
+  if (err?.name === 'VersionError') return void res.status(409).json({ error: { code: 'changed', message: 'This was changed a moment ago. Refresh and try again.' } });
   if (isBadId(err)) return void res.status(404).json({ error: { code: 'not_found', message: 'Resource not found' } });
   logger.error({ reqId: req.id, path: req.path, method: req.method, message: err?.message, stack: env.NODE_ENV === 'production' ? undefined : err?.stack });
   res.status(500).json({ error: { code: 'internal_error', message: 'Something went wrong' } });

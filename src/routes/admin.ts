@@ -9,6 +9,8 @@ import { postDirectEmail } from '../controllers/projectEmails.js';
 import * as flags from '../controllers/flags.js';
 import * as newsletter from '../controllers/newsletter.js';
 import * as testimonials from '../controllers/testimonials.js';
+import * as bans from '../controllers/bans.js';
+import * as offers from '../controllers/offers.js';
 import * as retainers from '../controllers/retainers.js';
 import { notForStaff } from '../services/staffAccounts.js';
 
@@ -29,6 +31,10 @@ adminRouter.get('/clients/:id', c.getClientsById);
 adminRouter.patch('/clients/:id', notForStaff, c.patchClientsById);
 adminRouter.post('/clients/:id/link', notForStaff, c.postClientsByIdLink);
 adminRouter.post('/clients/invite', notForStaff, c.postClientsInvite);
+// Banning a client (services/bans.ts): admins only.
+adminRouter.get('/clients/:id/ban', requireRole('admin'), bans.getBan);
+adminRouter.put('/clients/:id/ban', requireRole('admin'), bans.putBan);
+adminRouter.delete('/clients/:id/ban', requireRole('admin'), bans.deleteBan);
 adminRouter.get('/clients/:clientId/notes', c.getClientsByClientIdNotes);
 adminRouter.post('/clients/:clientId/notes', c.postClientsByClientIdNotes);
 adminRouter.patch('/notes/:noteId', c.patchNotesByNoteId);
@@ -36,8 +42,10 @@ adminRouter.delete('/notes/:noteId', c.deleteNotesByNoteId);
 adminRouter.get('/reminders', c.getReminders);
 adminRouter.get('/expenses', c.getExpenses);
 adminRouter.post('/expenses', c.postExpenses);
+adminRouter.get('/expenses/:id', c.getExpensesById);
 adminRouter.patch('/expenses/:id', c.patchExpensesById);
 adminRouter.delete('/expenses/:id', c.deleteExpensesById);
+adminRouter.get('/reports/summary', c.getReportsSummary);
 adminRouter.get('/reports/export.csv', c.getReportsExportCsv);
 adminRouter.get('/audit', c.getAudit);
 adminRouter.get('/contracts', c.getContracts);
@@ -67,6 +75,12 @@ adminRouter.get('/emails', emails.getEmails);
 adminRouter.post('/emails/:id/resend', emails.postEmailResend);
 adminRouter.post('/emails/send', postDirectEmail); // any project email, to a chosen address
 adminRouter.post('/emails/test', testLimit, emails.postEmailTest);
+// Promos (services/offers.ts): team members can see them, admins make and change them.
+adminRouter.get('/offers', offers.getStaffOffers);
+adminRouter.get('/offers/for', offers.getOfferFor);
+adminRouter.post('/offers', requireRole('admin'), offers.postOffer);
+adminRouter.patch('/offers/:id', requireRole('admin'), offers.patchOffer);
+adminRouter.post('/offers/:id/end', requireRole('admin'), offers.endOffer);
 // Server flags (services/flags.ts): team members can see them, admins switch them.
 adminRouter.get('/flags', flags.getFlags);
 adminRouter.patch('/flags/:key', requireRole('admin'), flags.patchFlag);

@@ -1,18 +1,19 @@
 import { portalLink } from '../lib/links.js';
 import { HttpError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
-import { AuditEvent, Client } from '../models/Admin.js';
+import { AuditEvent } from '../models/Admin.js';
 import { Closure } from '../models/Closure.js';
 import { Meeting } from '../models/Desk.js';
 import { Invoice } from '../models/Invoice.js';
 import { Retainer } from '../models/Retainer.js';
-import { Testimonial } from '../models/Testimonial.js';
+import { Quote } from '../models/Quote.js';
 import { Invitation, Membership } from '../models/Team.js';
 import { Onboarding, Project } from '../models/Work.js';
 import { forgetUser } from './accounts.js';
 import { deleteLogin, describeUsers, lockLogin } from './identity.js';
 import { longDate } from './meetings.js';
 import { notify } from './notify.js';
+import { proposalTitle } from './proposals.js';
 import { notifyStaff } from './push.js';
 
 /**
@@ -25,19 +26,20 @@ const DAY = 864e5;
 export const KEEP_DAYS = 30;
 export const CLEAR_DAYS = 80;
 
-export interface Blocker { kind: 'invoice' | 'project' | 'plan' | 'meeting' | 'team'; count: number; names: string[] }
+export interface Blocker { kind: 'invoice' | 'project' | 'proposal' | 'plan' | 'meeting' | 'team'; count: number; names: string[] }
 
 /** Open work that has to be settled first. Pitches and draft invoices aren't named: the client doesn't know about them. */
 export async function blockers(id: string, now = new Date()): Promise<Blocker[]> {
-  const [invoices, projects, plans, meetings, members] = await Promise.all([
+  const [invoices, projects, proposals, plans, meetings, members] = await Promise.all([
     Invoice.find({ clerkUserId: id, status: 'issued' }).select('number').lean(),
     Project.find({ clerkUserId: id, status: { $nin: ['launched', 'declined', 'pitch'] } }).select('name').lean(),
+    Quote.find({ $or: [{ clerkUserId: id }, { clientId: id }], status: 'accepted' }), // agreed, and not a project yet
     Retainer.find({ clientId: id, status: 'active' }).select('title').lean(),
     Meeting.find({ clerkUserId: id, $or: [{ status: 'confirmed', startsAt: { $gt: now } }, { status: 'requested' }] }).select('title').lean(),
     Membership.find({ ownerId: id }).select('email').lean(),
   ]);
   const list: [Blocker['kind'], string[]][] = [
-    ['invoice', invoices.map((i) => i.number)], ['project', projects.map((p) => p.name)], ['plan', plans.map((p) => p.title)],
+    ['invoice', invoices.map((i) => i.number)], ['project', projects.map((p) => p.name)], ['proposal', proposals.map(proposalTitle)], ['plan', plans.map((p) => p.title)],
     ['meeting', meetings.map((m) => m.title)], ['team', members.map((m) => m.email)],
   ];
   return list.filter(([, n]) => n.length).map(([kind, n]) => ({ kind, count: n.length, names: n.slice(0, 5) }));
@@ -96,15 +98,9 @@ async function lock(c: { id: string; clerkUserId: string; name: string }, now: D
   await Closure.updateOne({ _id: c.id }, { $set: { lockedAt: now } });
 }
 
-/** Onboarding answers that are ways to reach a person. What the business does stays with the project records. */
-const CONTACT_ANSWERS = ['contact', 'email', 'cc', 'meetPlace'];
-
 /** Day 80. Every step can be repeated, so a run that stopped half way is finished by the next. */
 async function clear(c: { id: string; clerkUserId: string }, now: Date) {
   const id = c.clerkUserId;
-  await Onboarding.updateOne({ clerkUserId: id }, { $unset: Object.fromEntries(CONTACT_ANSWERS.flatMap((k) => [[`answers.${k}`, 1], [`details.${k}`, 1]])) });
-  await Client.updateMany({ linkedTo: id }, { $unset: { email: 1, phone: 1 } });
-  await Testimonial.deleteMany({ clerkUserId: id }); // it carries their name on a public page
   await deleteLogin(id);
   await forgetUser(id);
   await Closure.updateOne({ _id: c.id }, { $set: { state: 'cleared', clearedAt: now } });

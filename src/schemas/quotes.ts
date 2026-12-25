@@ -29,6 +29,7 @@ const pricing = {
   items: z.array(z.object({ id: z.string().min(1).max(60), qty: z.number().int() })).max(30).default([]),
   customLines: z.array(customLine).max(20).default([]),
   discount: z.number().int().min(0).max(100_000_000).default(0),
+  useOffer: z.boolean().optional(), // take the promo this client is entitled to; the server decides the amount
   growthModule: z.string().max(20).optional(),
   notes: z.string().trim().max(3000).optional(),
   validUntil: z.coerce.date().optional(),
@@ -46,6 +47,7 @@ export const versionSchema = z.object({
   items: pricing.items.removeDefault().optional(),
   customLines: pricing.customLines.removeDefault().optional(),
   discount: pricing.discount.removeDefault().optional(),
+  useOffer: pricing.useOffer,
   growthModule: pricing.growthModule,
   notes: z.string().trim().max(3000).nullable().optional(),
   validUntil: z.coerce.date().nullable().optional(),

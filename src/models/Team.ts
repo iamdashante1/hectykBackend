@@ -18,7 +18,7 @@ export const Membership = model('Membership', membershipSchema);
 
 /**
  * pending: waiting for the invited person to sign in and choose. declined: they said no. blocked: they already have their
- * own projects or invoices, so they can't be moved onto a team. An invitation expires INVITE_DAYS after it was last sent.
+ * own work with us (projects, invoices, quotes, files, open requests, meetings), so they can't be moved onto a team. An invitation expires INVITE_DAYS after it was last sent.
  */
 const invitationSchema = new Schema(
   {

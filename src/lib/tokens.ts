@@ -15,6 +15,9 @@ const secret = () => env.PAY_LINK_SECRET ?? env.CLERK_SECRET_KEY ?? '';
 export const linkSigningReady = () => !!secret();
 const mac = (purpose: string, exp: number) => createHmac('sha256', secret()).update(`${purpose}:${exp}`).digest('base64url').slice(0, 32);
 
+/** A keyed one-way mark for a value we want to recognise again without keeping it. */
+export const fingerprint = (value: string) => createHmac('sha256', secret()).update(value).digest('hex');
+
 /** `purpose` names exactly what the link opens, e.g. "quote-pdf:<id>:<n>". Returns query params for the link. */
 export function signPath(purpose: string, seconds: number) {
   const exp = Math.floor(Date.now() / 1000) + seconds;

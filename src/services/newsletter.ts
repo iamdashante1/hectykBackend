@@ -4,7 +4,9 @@ import { Resend } from 'resend';
 import { env } from '../config/env.js';
 import { renderEmail } from '../email/templates.js';
 import { apiUrl } from '../lib/tokens.js';
+import { Ban } from '../models/Ban.js';
 import { Closure } from '../models/Closure.js';
+import { hashEmail } from './bans.js';
 import { Notification } from '../models/Desk.js';
 import { NEWSLETTER_HOSTS, NewsletterIssue, Subscriber } from '../models/Subscriber.js';
 import { Preference } from '../models/Work.js';
@@ -151,7 +153,8 @@ export async function deliverIssue(issueId: string) {
   const issue = await NewsletterIssue.findOne({ _id: issueId, status: 'sending' });
   if (!issue) return;
   const content = contentOf(issue), view = viewUrl(issueId);
-  const leaving = await Closure.distinct('clerkUserId'); // people deleting their account
+  const leaving = [...await Closure.distinct('clerkUserId'), ...await Ban.distinct('clerkUserId')]; // deleting their account, or banned
+  const stopped = new Set(await Ban.distinct('emailHashes'));
   const filter = { ...audienceFilter(issue.audience), ...(leaving.length ? { $nor: [{ clerkUserId: { $in: leaving } }] } : {}) };
   let { accepted, failed } = issue, cursor = issue.cursor ?? undefined;
   try {
@@ -159,10 +162,11 @@ export async function deliverIssue(issueId: string) {
     for (;;) {
       const chunk = await Subscriber.find({ ...filter, ...(cursor ? { _id: { $gt: cursor } } : {}) }).sort({ _id: 1 }).limit(100).select('email clerkUserId').lean();
       if (!chunk.length) break;
-      try {
-        const { data, error } = await resend!.batch.send(chunk.map((s) => message(s.email, String(s._id), content, { issue: issueId, viewUrl: view, reason: s.clerkUserId ? ACCOUNT_REASON : undefined })), { idempotencyKey: `newsletter-${issueId}-${chunk[0]!._id}` });
-        if (error) { failed += chunk.length; logger.error({ source: 'newsletter', message: error.message }); } else accepted += data?.data?.length ?? chunk.length;
-      } catch (e) { failed += chunk.length; logger.error({ source: 'newsletter', message: e instanceof Error ? e.message : String(e) }); }
+      const going = stopped.size ? chunk.filter((s) => !stopped.has(hashEmail(s.email))) : chunk;
+      if (going.length) try {
+        const { data, error } = await resend!.batch.send(going.map((s) => message(s.email, String(s._id), content, { issue: issueId, viewUrl: view, reason: s.clerkUserId ? ACCOUNT_REASON : undefined })), { idempotencyKey: `newsletter-${issueId}-${chunk[0]!._id}` });
+        if (error) { failed += going.length; logger.error({ source: 'newsletter', message: error.message }); } else accepted += data?.data?.length ?? going.length;
+      } catch (e) { failed += going.length; logger.error({ source: 'newsletter', message: e instanceof Error ? e.message : String(e) }); }
       cursor = String(chunk.at(-1)!._id);
       await NewsletterIssue.updateOne({ _id: issueId }, { accepted, failed, cursor });
       if (chunk.length < 100) break;

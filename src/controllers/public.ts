@@ -12,6 +12,9 @@ import { notifyStaff } from '../services/push.js';
 import { reportProblem, safePath } from '../services/problems.js';
 import { sendPage } from '../lib/page.js';
 import { sendWelcome, unsubscribeTokenValid } from '../services/newsletter.js';
+import { isBanned } from '../services/bans.js';
+import { recordEngagement } from '../services/offers.js';
+import { day } from '../lib/dates.js';
 import { logger } from '../lib/logger.js';
 import { clientErrorSchema } from '../schemas/public.js';
 
@@ -32,8 +35,11 @@ export const postInquiries: RequestHandler = async (req, res, next) => {
   try {
     const body = inquirySchema.parse(req.body);
     const clerkUserId = clerkConfigured ? getAuth(req).userId ?? undefined : undefined;
-    const doc = await Inquiry.create({ ...body, clerkUserId });
-    await notifyStaff({ title: `New enquiry from ${body.name}`, body: body.message.slice(0, 140), url: `/(app)/enquiry/${doc.id}` });
+    // A banned client can still write to us, and the message says so. They get no reply by themselves and no promo.
+    const banned = await isBanned({ account: clerkUserId, email: body.email });
+    const doc = await Inquiry.create({ ...body, clerkUserId, ...(banned ? { banned } : {}) });
+    const hold = banned ? null : await recordEngagement(clerkUserId ? { account: clerkUserId } : { email: body.email }, 'enquiry');
+    await notifyStaff({ title: `New enquiry from ${body.name}${banned ? ' (banned)' : ''}`, body: body.message.slice(0, 140), url: `/(app)/enquiry/${doc.id}` });
 
     // Emails run after the inquiry is stored, so a mail failure never loses the message.
     const to = teamAddress();
@@ -54,6 +60,7 @@ export const postInquiries: RequestHandler = async (req, res, next) => {
           data: {
             client_name: greetingName(body.name),
             message: body.message,
+            offer_note: hold && !hold.usedAt && hold.heldUntil > new Date() ? `J$${hold.amount.toLocaleString('en-US')} off a website tier, until ${day(hold.heldUntil)}` : '',
             response_window: env.INQUIRY_RESPONSE_WINDOW,
             dashboard_url: `${env.APP_URL}/sign-up`,
           },

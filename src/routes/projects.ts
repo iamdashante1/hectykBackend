@@ -27,6 +27,7 @@ projectsRouter.patch('/:id', requireRole('admin', 'team'), c.patchById);
 export const deliveryRouter = Router();
 deliveryRouter.use(requireAuth);
 deliveryRouter.get('/', c.getDelivery);
+deliveryRouter.get('/:id', c.getDeliveryById);
 deliveryRouter.patch('/:id', requireRole('admin', 'team'), c.patchDeliveryById);
 
 // ---- onboarding: one record per client, saved as they go ----

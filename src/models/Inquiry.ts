@@ -11,6 +11,7 @@ const inquirySchema = new Schema(
     consent: { type: Boolean, required: true },
     // Set when the sender was signed in; never taken from the request body.
     clerkUserId: { type: String },
+    banned: Boolean, // they were banned when they wrote (services/bans.ts)
     // Staff workflow (admin app). Existing documents without a status read as "new".
     status: { type: String, enum: ['new', 'replied', 'converted', 'archived'], default: 'new', index: true },
     notes: { type: [new Schema({ body: { type: String, required: true, trim: true, maxlength: 2000 }, by: { type: String, required: true }, at: { type: Date, default: Date.now } }, { _id: false })], default: [] },

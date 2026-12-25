@@ -2,6 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/team.js';
+import { getMyOffer } from '../controllers/offers.js';
 import { getStaffOnboarding } from '../controllers/projects.js';
 import { whenOn } from '../services/flags.js';
 
@@ -11,9 +12,11 @@ const closureLimit = rateLimit({
   message: { error: { code: 'rate_limited', message: 'Too many tries. Wait 15 minutes and try again.' } },
 });
 
+
 export const meRouter = Router();
 meRouter.use(requireAuth);
 meRouter.get('/', c.getMe);
+meRouter.get('/offer', getMyOffer); // the promo discount they hold, or could use now
 // Delete my account: 30 days to change your mind (services/closure.ts). The only routes a closing account can still use.
 meRouter.get('/closure', c.getClosure);
 meRouter.post('/closure', closureLimit, c.postClosure);

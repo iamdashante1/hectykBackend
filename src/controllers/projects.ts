@@ -19,6 +19,7 @@ import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../s
 import { milestones, preferencesSchema, projectCreateSchema, projectRequestSchema } from '../schemas/projects.js';
 import { tasksFollow } from '../services/milestoneTasks.js';
 import { claimProject, ensureCodes, tellStaffJoined } from '../services/projectClaims.js';
+import { recordEngagement } from '../services/offers.js';
 import { ownerOnly } from './team.js';
 
 /** Handlers for routes/projects.ts (wiring, paths and middleware live there). */
@@ -61,6 +62,7 @@ export const postProjectRequest: RequestHandler = async (req, res, next) => {
     }
     const { name, ...brief } = b;
     const p = await Project.create({ clerkUserId: owner, name, status: 'requested', brief: { ...brief, deadline: brief.deadline || undefined } });
+    await recordEngagement({ account: owner }, 'brief');
     await audit(req, 'project.request', p.id, `Client asked for "${p.name}" (${b.type})`);
     // A member limited to some projects can always see the ones they asked for.
     if (limitedProjects(req)) await Membership.updateOne({ memberId: req.principal!.clerkUserId }, { $addToSet: { projectIds: p.id } });
@@ -98,6 +100,7 @@ export const postProjects: RequestHandler = async (req, res, next) => {
       return void res.status(201).json({ data: p });
     }
     const pitch = b.status === 'pitch';
+    if (b.status === 'onboarding') await recordEngagement({ account: b.clerkUserId }, 'project', p.createdAt); // from its own start, or it would look like earlier work
     if (!pitch) {
       const note = { title: `Project created: ${p.name}`, url: `/portal/projects/${p.id}` };
       await pushNotification(b.clerkUserId, note, 'updates');
@@ -126,7 +129,7 @@ export const patchById: RequestHandler = async (req, res, next) => {
     if (b.milestones) await tasksFollow(p.id, beforeMilestones.map((m) => m.title), b.milestones.map((m) => m.title));
     if (b.status) await projectStatusChanged(p, before, b.status);
     if (b.milestones && !SILENT_STATUSES.has(p.status)) await milestonesCompleted(p, beforeMilestones);
-    await audit(req, 'project.update', p.id, b.status && b.status !== before ? `${p.name} moved to ${b.status}` : `${p.name} milestones updated`);
+    await audit(req, 'project.update', p.id, b.status && b.status !== before ? `${p.name} moved to ${b.status}${b.milestones ? ', and its milestones updated' : ''}` : `${p.name} milestones updated`);
     res.json({ data: p });
   } catch (e) { next(e); }
 };
@@ -136,6 +139,14 @@ export const getDelivery: RequestHandler = async (req, res, next) => {
     const all = isStaff(req) && typeof req.query.clientId !== 'string';
     const only = limitedProjects(req);
     res.json({ data: await DeliveryItem.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(only ? { projectId: { $in: only } } : {}) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(300) });
+  } catch (e) { next(e); }
+};
+
+export const getDeliveryById: RequestHandler = async (req, res, next) => {
+  try {
+    const d = await DeliveryItem.findOne({ _id: idParam(req), ...(isStaff(req) ? {} : { clerkUserId: ownerOf(req) }) });
+    if (!d || !canSeeProject(req, d.projectId)) throw notFound('Delivery item');
+    res.json({ data: d });
   } catch (e) { next(e); }
 };
 
@@ -219,6 +230,7 @@ export const postOnboardingComplete: RequestHandler = async (req, res, next) => 
     // The page tells the client their answers go to the team for review: make sure the team hears about it.
     const org = (doc.answers as unknown as Map<string, string>).get('org') ?? 'A client';
     await notifyStaff({ title: `Onboarding submitted: ${org}`, body: 'Their answers are ready to review.', url: `/(app)/client/${owner}` });
+    await recordEngagement({ account: owner }, 'onboarding');
     await audit(req, 'onboarding.complete', doc.id, `Onboarding submitted for ${org}`);
     await teamEvent(req, owner, { kind: 'onboarding', summary: 'Submitted the onboarding answers', url: '/portal' });
     // Mirror it on the user's Clerk record. Not fatal: the database record above is what counts.

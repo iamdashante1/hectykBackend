@@ -1,12 +1,19 @@
-import { AuditEvent, DeviceToken } from '../models/Admin.js';
+import { AuditEvent, Client, DeviceToken } from '../models/Admin.js';
 import { Notification } from '../models/Desk.js';
 import { Invitation, Membership } from '../models/Team.js';
+import { Closure } from '../models/Closure.js';
+import { OfferHold } from '../models/Offer.js';
+import { Testimonial } from '../models/Testimonial.js';
 import { Subscriber } from '../models/Subscriber.js';
-import { Preference } from '../models/Work.js';
+import { Onboarding, Preference } from '../models/Work.js';
+
+/** Onboarding answers that are ways to reach a person. What the business does stays with the project records. */
+const CONTACT_ANSWERS = ['contact', 'email', 'cc', 'meetPlace'];
 
 /**
- * A Clerk account was deleted. Removes what only made sense for that person (team links, invitations they owned,
- * their portal preferences, notifications and phone tokens). Keeps business records: projects, invoices, payments,
+ * A Clerk account was deleted, by us on day 80 of "Delete my account" (services/closure.ts) or in Clerk itself. Removes what only made sense for that person (team links, invitations they owned,
+ * their portal preferences, notifications, phone tokens, unused promos) and how to reach them; their review
+ * goes too, as it carries their name on a public page. Keeps business records: projects, invoices, payments,
  * files, meetings and support history stay for the studio's accounts and legal obligations. Idempotent.
  */
 export async function forgetUser(clerkUserId: string) {
@@ -18,6 +25,15 @@ export async function forgetUser(clerkUserId: string) {
     Notification.deleteMany({ clerkUserId }),
     DeviceToken.deleteMany({ clerkUserId }),
     Subscriber.deleteMany({ clerkUserId }),
+  ]);
+  await Promise.all([
+    Onboarding.updateOne({ clerkUserId }, { $unset: Object.fromEntries(CONTACT_ANSWERS.flatMap((k) => [[`answers.${k}`, 1], [`details.${k}`, 1]])) }),
+    Client.updateMany({ linkedTo: clerkUserId }, { $unset: { email: 1, phone: 1 } }),
+    OfferHold.deleteMany({ clerkUserId, usedAt: { $exists: false } }),
+    OfferHold.updateMany({ clerkUserId }, { $unset: { email: 1 } }),
+    Testimonial.deleteMany({ clerkUserId }),
+    // They had asked to delete it as well: nothing is left to lock or clear.
+    Closure.updateOne({ clerkUserId, state: { $ne: 'cleared' } }, { $set: { state: 'cleared', clearedAt: new Date() } }),
   ]);
   const summary = `memberships ${asMember.deletedCount + asOwner.deletedCount}, invitations ${invites.deletedCount}, preferences ${prefs.deletedCount}, notifications ${notes.deletedCount}, devices ${devices.deletedCount}, newsletter ${letters.deletedCount}`;
   await AuditEvent.create({ actorId: 'clerk', action: 'account.deleted', entity: 'account', entityId: clerkUserId, summary }).catch(() => {});
@@ -41,6 +57,7 @@ export async function transferAccount(from: string, to: string, fromEmail: strin
   const { Inquiry } = await import('../models/Inquiry.js');
   const { Task, ClientNote, Contract, Client } = await import('../models/Admin.js');
   const { Testimonial } = await import('../models/Testimonial.js');
+  const { moveHolds } = await import('./offers.js');
   const { Retainer } = await import('../models/Retainer.js');
   const mongoose = (await import('mongoose')).default;
 
@@ -58,6 +75,7 @@ export async function transferAccount(from: string, to: string, fromEmail: strin
       await Testimonial.deleteOne({ clerkUserId: to }, o);
       await Testimonial.updateOne({ clerkUserId: from }, { $set: { clerkUserId: to } }, o);
     }
+    await moveHolds(from, to, session);
     for (const M of [Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<unknown>[]) await M.updateMany({ clientId: from }, { $set: { clientId: to } }, o);
     await Client.updateMany({ linkedTo: from }, { $set: { linkedTo: to } }, o);
     // The team: the new owner stops being a member, everyone else follows the account, the old owner becomes a member.

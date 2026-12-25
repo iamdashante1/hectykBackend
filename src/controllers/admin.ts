@@ -2,20 +2,23 @@ import type { RequestHandler } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { audit } from '../lib/audit.js';
-import { ymd } from '../lib/dates.js';
+import { startOfDay, ymd } from '../lib/dates.js';
 import { idParam, isStaff } from '../lib/access.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { env } from '../config/env.js';
 import { isLocalClient, LOCAL_PREFIX } from '../lib/links.js';
 import { clerkConfigured } from '../middleware/auth.js';
+import { Ban } from '../models/Ban.js';
 import { Closure } from '../models/Closure.js';
 import { AuditEvent, Client, ClientNote, Contract, CONTRACT_STATUSES, DeviceToken, Expense, Task } from '../models/Admin.js';
 import { cloudinaryConfigured } from '../services/cloudinary.js';
 import { toSummary } from '../services/clients.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Invoice } from '../models/Invoice.js';
+import { Membership } from '../models/Team.js';
 import { describeUsers, inviteUser } from '../services/identity.js';
 import { date, clientBody, noteBody, expenseBody, expensePatch, taskBody, expoToken } from '../schemas/admin.js';
+import { isBannedAccount } from '../services/bans.js';
 import { refuseStaff } from '../services/staffAccounts.js';
 import { linkExistingAccount, moveRecords } from '../services/projectClaims.js';
 
@@ -41,7 +44,12 @@ export const localId = (req: Request) => {
   return id.slice(LOCAL_PREFIX.length);
 };
 
-// ---------- report export (CSV: paid/issued invoices and expenses in a date range) ----------
+const banOf = async (id: string) => {
+  const b = await Ban.findOne({ clerkUserId: id }).select('reason note by createdAt').lean();
+  return b ? { ban: { reason: b.reason, note: b.note, since: b.createdAt } } : {};
+};
+
+// ---------- report export (CSV: invoices issued or paid, refunds and expenses in a date range) ----------
 /** Text a spreadsheet would run as a formula gets a ' in front; plain numbers don't. */
 export const csv = (v: unknown) => { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
@@ -144,14 +152,14 @@ export const getClientsById: RequestHandler = async (req, res, next) => {
     if (isLocalClient(id)) {
       const c = await Client.findById(localId(req));
       if (!c) throw notFound('Client');
-      return void res.json({ data: { ...toSummary(c), ...(c.linkedTo ? { linkedTo: c.linkedTo } : {}) } });
+      return void res.json({ data: { ...toSummary(c), ...(await banOf(id)), ...(c.linkedTo ? { linkedTo: c.linkedTo } : {}) } });
     }
     const found = (await describeUsers([id]))[id];
     if (!found) throw notFound('Client');
     const closing = await Closure.findOne({ clerkUserId: id }).select('state closesAt').lean();
     // What we wrote down before they had an account still counts, until they fill in their own.
     const before = await Client.findOne({ linkedTo: id }).select('phone company notes').lean();
-    res.json({ data: { ...Object.fromEntries((['phone', 'company', 'notes'] as const).filter((k) => before?.[k]).map((k) => [k, before![k]])), ...found, ...(closing ? { closure: { state: closing.state, closesAt: closing.closesAt } } : {}) } });
+    res.json({ data: { ...Object.fromEntries((['phone', 'company', 'notes'] as const).filter((k) => before?.[k]).map((k) => [k, before![k]])), ...found, ...(await banOf(id)), ...(closing ? { closure: { state: closing.state, closesAt: closing.closesAt } } : {}) } });
   } catch (e) { next(e); }
 };
 
@@ -160,6 +168,7 @@ export const patchClientsById: RequestHandler = async (req, res, next) => {
     const b = clientBody.partial().parse(req.body);
     const c = await Client.findById(localId(req));
     if (!c) throw notFound('Client');
+    if (b.email && !c.linkedTo && await Client.exists({ _id: { $ne: c._id }, email: b.email.toLowerCase(), linkedTo: { $exists: false } })) throw new HttpError(409, 'duplicate', 'Another client already has that email');
     for (const [k, v] of Object.entries(b)) if (v !== undefined) c.set(k, v === '' ? undefined : v);
     await c.save();
     await audit(req, 'client.update', `${LOCAL_PREFIX}${c.id}`, `Client ${c.name} edited`);
@@ -167,18 +176,23 @@ export const patchClientsById: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
-/** They signed up for the portal: move everything filed under the local id to their account. Runs once. */
+/** They signed up for the portal: move everything filed under the local id to their account. Safe to try again for the same account. */
 export const postClientsByIdLink: RequestHandler = async (req, res, next) => {
   try {
     const { clerkUserId } = z.object({ clerkUserId: z.string().min(1).max(100).refine((v) => !isLocalClient(v), 'Must be a portal account') }).parse(req.body);
     const c = await Client.findById(localId(req));
     if (!c) throw notFound('Client');
-    if (c.linkedTo) throw new HttpError(409, 'invalid_state', 'This client is already linked to an account');
+    if (c.linkedTo && c.linkedTo !== clerkUserId) throw new HttpError(409, 'invalid_state', 'This client is already linked to an account');
     if (!(await describeUsers([clerkUserId]))[clerkUserId]) throw new HttpError(422, 'unknown_account', 'That portal account was not found');
+    if (await Membership.exists({ memberId: clerkUserId })) throw new HttpError(409, 'team_member', 'They are on another client’s team, so they would not see this work. Link it to the account’s owner instead.');
     const from = `${LOCAL_PREFIX}${c.id}`;
-    c.linkedTo = clerkUserId;
-    await c.save();
-    const records = await moveRecords(from, clerkUserId);
+    if (await isBannedAccount(from) || await isBannedAccount(clerkUserId)) throw new HttpError(409, 'client_banned', 'This client is banned. Lift the ban first.');
+    // Taking the client first means two people can't each link it to a different account.
+    const taken = await Client.updateOne({ _id: c._id, $or: [{ linkedTo: { $exists: false } }, { linkedTo: clerkUserId }] }, { $set: { linkedTo: clerkUserId } });
+    if (!taken.matchedCount) throw new HttpError(409, 'invalid_state', 'This client is already linked to an account');
+    let records: number;
+    try { records = await moveRecords(from, clerkUserId); }
+    catch (e) { await Client.updateOne({ _id: c._id }, { $unset: { linkedTo: 1 } }); throw e; } // the next try moves what's left
     await audit(req, 'client.link', clerkUserId, `${c.name} linked to their portal account (${records} records moved)`);
     res.json({ data: { clientId: clerkUserId, records } });
   } catch (e) { next(e); }
@@ -242,6 +256,10 @@ export const getExpenses: RequestHandler = async (req, res, next) => {
   try { const r = range(req); res.json({ data: await Expense.find(r ? { date: r } : {}).sort({ date: -1 }).limit(500) }); } catch (e) { next(e); }
 };
 
+export const getExpensesById: RequestHandler = async (req, res, next) => {
+  try { const x = await Expense.findById(idParam(req)); if (!x) throw notFound('Expense'); res.json({ data: x }); } catch (e) { next(e); }
+};
+
 export const postExpenses: RequestHandler = async (req, res, next) => {
   try {
     const x = await Expense.create({ ...Object.fromEntries(Object.entries(expenseBody.parse(req.body)).filter(([, v]) => v !== null)), createdBy: me(req) });
@@ -271,17 +289,60 @@ export const deleteExpensesById: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
+/** When it was sent back. Refunds from before that was recorded: the last time the invoice changed, which was the refund. */
+const refundDay = (i: { refundedAt?: Date | null; updatedAt?: Date | null }) => i.refundedAt ?? i.updatedAt ?? null;
+const refundedIn = (r: NonNullable<ReturnType<typeof range>>): Record<string, unknown> => ({ status: 'refunded', $or: [{ refundedAt: r }, { refundedAt: { $exists: false }, updatedAt: r }] });
+
+/**
+ * The figures on the app's money screens, added up here because its lists stop at the newest few hundred. Revenue is what was
+ * paid in the period less what was refunded in it. Only one currency can be added up: the others are named, not counted.
+ */
+const MAIN_CURRENCY = 'JMD';
+export const getReportsSummary: RequestHandler = async (req, res, next) => {
+  try {
+    const r = range(req), currency = MAIN_CURRENCY;
+    const add = async (match: Record<string, unknown>) => {
+      const [x] = await Invoice.aggregate<{ total: number; count: number }>([{ $match: { currency, ...match } }, { $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } }]);
+      return { total: x?.total ?? 0, count: x?.count ?? 0 };
+    };
+    const [received, paid, refunds, receivables, overdue, drafts, byCategory, enquiries, invoiced, spent] = await Promise.all([
+      add({ status: { $in: ['paid', 'refunded'] }, ...(r ? { paidAt: r } : {}) }),
+      add({ status: 'paid', ...(r ? { paidAt: r } : {}) }),
+      add(r ? refundedIn(r) : { status: 'refunded' }),
+      add({ status: 'issued' }),
+      add({ status: 'issued', dueDate: { $lt: startOfDay(new Date()) } }),
+      Invoice.countDocuments({ status: 'draft' }),
+      Expense.aggregate<{ _id: string; total: number; count: number }>([{ $match: { currency, ...(r ? { date: r } : {}) } }, { $group: { _id: '$category', total: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { total: -1, _id: 1 } }]),
+      Inquiry.aggregate<{ _id: string; count: number }>([{ $match: r ? { createdAt: r } : {} }, { $group: { _id: { $ifNull: ['$source', ''] }, count: { $sum: 1 } } }, { $sort: { count: -1, _id: 1 } }]),
+      Invoice.distinct('currency', { status: { $in: ['issued', 'paid', 'refunded'] } }), Expense.distinct('currency'),
+    ]);
+    res.json({ data: {
+      currency, otherCurrencies: [...new Set([...invoiced, ...spent])].filter((c) => c !== currency).sort(),
+      revenue: { total: received.total - refunds.total, count: paid.count }, refunds, receivables, overdue, drafts,
+      expenses: byCategory.reduce((s, c) => ({ total: s.total + c.total, count: s.count + c.count }), { total: 0, count: 0 }),
+      byCategory: byCategory.map((c) => ({ category: c._id, total: c.total })), enquiries: enquiries.map((e) => ({ source: e._id, count: e.count })),
+    } });
+  } catch (e) { next(e); }
+};
+
 export const getReportsExportCsv: RequestHandler = async (req, res, next) => {
   try {
     const r = range(req);
+    const inside = (d?: Date | null) => !!d && (!r || ((!r.$gte || d >= r.$gte) && (!r.$lte || d <= r.$lte)));
     const [invoices, expenses] = await Promise.all([
-      Invoice.find({ status: { $in: ['issued', 'paid', 'refunded'] }, ...(r ? { issuedAt: r } : {}) }).sort({ issuedAt: 1 }).limit(5000),
+      Invoice.find({ status: { $in: ['issued', 'paid', 'refunded'] }, ...(r ? { $or: [{ issuedAt: r }, { paidAt: r }, refundedIn(r)] } : {}) } as Record<string, unknown>).sort({ issuedAt: 1 }).limit(5000),
       Expense.find(r ? { date: r } : {}).sort({ date: 1 }).limit(5000),
     ]);
     const rows = [
-      ['date', 'type', 'reference', 'party', 'description', 'amount', 'currency', 'status'],
-      ...invoices.map((i) => [ymd(i.issuedAt), 'income', i.number, i.clientName, i.lineItems.map((l) => l.description).join('; '), (i.total / 100).toFixed(2), i.currency, i.status]),
-      ...expenses.map((x) => [ymd(x.date), 'expense', x.id, x.vendor ?? '', [x.category, x.note].filter(Boolean).join(': '), (-x.amount / 100).toFixed(2), x.currency, 'recorded']),
+      ['date', 'type', 'reference', 'party', 'description', 'amount', 'currency', 'status', 'paid on'],
+      ...invoices.flatMap((i) => {
+        const what = [i.number, i.clientName, i.lineItems.map((l) => l.description).join('; ')], back = i.status === 'refunded' ? refundDay(i) : null;
+        return [
+          ...(inside(i.issuedAt) || inside(i.paidAt) ? [[ymd(i.issuedAt), 'income', ...what, (i.total / 100).toFixed(2), i.currency, i.status, ymd(i.paidAt)]] : []),
+          ...(inside(back) ? [[ymd(back), 'refund', ...what, (-i.total / 100).toFixed(2), i.currency, 'refunded', '']] : []),
+        ];
+      }),
+      ...expenses.map((x) => [ymd(x.date), 'expense', x.id, x.vendor ?? '', [x.category, x.note].filter(Boolean).join(': '), (-x.amount / 100).toFixed(2), x.currency, 'recorded', '']),
     ];
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="hectyk-report-${ymd(new Date())}.csv"`);
@@ -393,24 +454,24 @@ export const deleteTasksById: RequestHandler = async (req, res, next) => {
 
 export const postTasksByIdTimerStart: RequestHandler = async (req, res, next) => {
   try {
-    const t = await Task.findById(idParam(req));
-    if (!t) throw notFound('Task');
-    if (t.timeEntries.some((x) => x.minutes == null)) throw new HttpError(409, 'invalid_state', 'The timer is already running');
-    t.timeEntries.push({ startedAt: new Date() });
-    await t.save();
+    const _id = idParam(req);
+    // One step, so two taps can't start it twice.
+    const t = await Task.findOneAndUpdate({ _id, timeEntries: { $not: { $elemMatch: { minutes: null } } } }, { $push: { timeEntries: { startedAt: new Date() } } }, { returnDocument: 'after' });
+    if (!t) throw (await Task.exists({ _id })) ? new HttpError(409, 'invalid_state', 'The timer is already running') : notFound('Task');
     res.json({ data: t });
   } catch (e) { next(e); }
 };
 
 export const postTasksByIdTimerStop: RequestHandler = async (req, res, next) => {
   try {
-    const t = await Task.findById(idParam(req));
-    if (!t) throw notFound('Task');
-    const running = t.timeEntries.find((x) => x.minutes == null);
-    if (!running) throw new HttpError(409, 'invalid_state', 'The timer is not running');
-    running.minutes = Math.max(1, Math.round((Date.now() - new Date(running.startedAt).getTime()) / 60_000));
-    t.markModified('timeEntries');
-    await t.save();
+    const _id = idParam(req), was = await Task.findById(_id);
+    if (!was) throw notFound('Task');
+    const running = was.timeEntries.find((x) => x.minutes == null);
+    const t = running && await Task.findOneAndUpdate(
+      { _id, timeEntries: { $elemMatch: { startedAt: running.startedAt, minutes: null } } },
+      { $set: { 'timeEntries.$.minutes': Math.max(1, Math.round((Date.now() - new Date(running.startedAt).getTime()) / 60_000)) } }, { returnDocument: 'after' },
+    );
+    if (!t) throw new HttpError(409, 'invalid_state', 'The timer is not running');
     res.json({ data: t });
   } catch (e) { next(e); }
 };

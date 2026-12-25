@@ -19,7 +19,7 @@ export const nextNumber = async () => formatRef('HX', await nextSeq('invoice'));
 export async function loadVisible(req: Request) {
   const inv = await Invoice.findById(req.params.id).catch(() => null);
   const staff = req.principal!.role !== 'client';
-  if (!inv || (!staff && (inv.clerkUserId !== ownerOf(req) || inv.status === 'draft'))) throw notFound('Invoice');
+  if (!inv || (!staff && (inv.clerkUserId !== ownerOf(req) || inv.status === 'draft' || (req.principal!.ban && inv.status !== 'issued')))) throw notFound('Invoice'); // banned: only what they owe
   return inv;
 }
 
@@ -28,7 +28,7 @@ export const getInvoices: RequestHandler = async (req, res, next) => {
   try {
     // Staff without ?clientId= see every client's invoices, drafts included; everyone else only their own issued ones.
     const all = req.principal!.role !== 'client' && typeof req.query.clientId !== 'string';
-    const filter: Record<string, unknown> = all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(req.principal!.role === 'client' ? { status: { $ne: 'draft' } } : {}) };
+    const filter: Record<string, unknown> = all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(req.principal!.role === 'client' ? { status: req.principal!.ban ? 'issued' : { $ne: 'draft' } } : {}) };
     res.json({ data: await Invoice.find(filter).sort({ createdAt: -1 }).limit(200) });
   } catch (e) { next(e); }
 };
@@ -124,7 +124,13 @@ export const postByIdMarkPaid: RequestHandler = async (req, res, next) => {
       { upsert: true },
     );
     // Whoever turns it paid sends the news, so two taps send it once, and a try that was cut off after the payment can be finished.
-    const done = await Invoice.findOneAndUpdate({ _id: inv._id, status: 'issued' }, { $set: { status: 'paid', paidAt: new Date() } }, { returnDocument: 'after' });
+    const done = await Invoice.findOneAndUpdate({ _id: inv._id, status: 'issued' }, { $set: { status: 'paid', paidAt: new Date() }, $inc: { __v: 1 } }, { returnDocument: 'after' });
+    const end = done ?? await Invoice.findById(inv._id);
+    if (end?.status === 'void') {
+      // Cancelled at the same moment: there is no payment to keep.
+      await Payment.deleteOne({ providerOrderId: `manual-${inv.id}` });
+      throw new HttpError(409, 'invalid_state', 'This invoice was cancelled a moment ago, so it can’t be marked paid');
+    }
     if (done) {
       const paid = { paid_amount: money(inv.total, inv.currency), currency: inv.currency, payment_date: day(new Date()), invoice_number: inv.number };
       await notify({ to: inv.clientEmail, template: 'paid', data: paid, dedupeKey: `paid-manual-${inv.id}` });
@@ -134,7 +140,7 @@ export const postByIdMarkPaid: RequestHandler = async (req, res, next) => {
       await pushToTeam(inv.clerkUserId, note, undefined, { billing: true });
       await audit(req, 'invoice.paid', inv.id, `${inv.number} marked paid (manual payment)`);
     }
-    res.json({ data: done ?? await Invoice.findById(inv._id) });
+    res.json({ data: end });
   } catch (e) { next(e); }
 };
 
@@ -144,13 +150,17 @@ export const postByIdRefund: RequestHandler = async (req, res, next) => {
     const inv = await Invoice.findById(req.params.id).catch(() => null);
     if (!inv) throw notFound('Invoice');
     if (inv.status !== 'paid') throw new HttpError(409, 'invalid_state', 'Only a paid invoice can be marked refunded');
+    inv.status = 'refunded';
+    inv.refundedAt = new Date();
+    await inv.save();
     const payment = await Payment.findOne({ invoiceId: inv._id, status: 'paid' });
     if (payment) { payment.status = 'refunded'; payment.refundedAmount = payment.amount; await payment.save(); }
-    inv.status = 'refunded';
-    await inv.save();
     const refund = { refund_amount: money(inv.total, inv.currency), currency: inv.currency, payment_ref: inv.number, event_date: day(new Date()) };
     await notify({ to: inv.clientEmail, template: 'refund', data: refund, dedupeKey: `refund-${inv.id}` });
     await emailTeam({ ownerId: inv.clerkUserId, template: 'refund', data: refund, dedupeKey: `refund-${inv.id}`, billing: true, alreadySent: [inv.clientEmail] });
+    const note = { title: `Invoice ${inv.number} was refunded`, url: `/portal/invoices/${inv.id}` };
+    await pushNotification(inv.clerkUserId, note);
+    await pushToTeam(inv.clerkUserId, note, undefined, { billing: true });
     await audit(req, 'invoice.refund', inv.id, `${inv.number} refunded`);
     res.json({ data: inv });
   } catch (e) { next(e); }

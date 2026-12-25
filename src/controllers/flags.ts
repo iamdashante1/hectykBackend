@@ -7,12 +7,16 @@ import { me } from './admin.js';
 
 const body = z.object({ on: z.boolean(), message: z.string().trim().max(200).optional() }).strict();
 
-/** Public: only what is on or off, so the website can hide what would be refused. Never who changed it or why. */
+/** Public: only what is on or off, and what to say instead, so the website can hide what would be refused. Never who changed it. */
 export const getPublicFlags: RequestHandler = async (_req, res, next) => {
   try {
     const shown = FLAG_KEYS.filter((k) => FLAGS[k].group !== 'Automatic');
-    const on = await Promise.all(shown.map(flagOn));
-    res.set('Cache-Control', 'no-store').json({ data: Object.fromEntries(shown.map((k, i) => [k, on[i]])) });
+    const all = (await listFlags()).filter((f) => (shown as string[]).includes(f.key));
+    // `messages`: what a refused request would say, for the ones that are off.
+    res.set('Cache-Control', 'no-store').json({
+      data: Object.fromEntries(all.map((f) => [f.key, f.on])),
+      meta: { messages: Object.fromEntries(all.filter((f) => !f.on).map((f) => [f.key, f.message || f.defaultMessage || ''])) },
+    });
   } catch (e) { next(e); }
 };
 

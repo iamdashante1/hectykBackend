@@ -11,6 +11,7 @@ import { calendarFile, calendarPurpose, calendarUrl, clockTime, confirmKey, long
 import { timezone } from '../schemas/common.js';
 import { notify, sentOrThrow } from '../services/notify.js';
 import { portalLink } from '../lib/links.js';
+import { recordEngagement } from '../services/offers.js';
 import { audit } from '../lib/audit.js';
 import { notifyStaff, pushNotification, STAFF_INBOX } from '../services/push.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
@@ -43,6 +44,14 @@ export const getSupport: RequestHandler = async (req, res, next) => {
   try {
     const filter: Record<string, unknown> = isStaff(req) && !req.query.clientId ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req) };
     res.json({ data: await SupportRequest.find(filter).sort({ createdAt: -1 }).limit(100) });
+  } catch (e) { next(e); }
+};
+
+export const getSupportById: RequestHandler = async (req, res, next) => {
+  try {
+    const t = await SupportRequest.findOne({ _id: idParam(req), ...(isStaff(req) ? {} : { clerkUserId: ownerOf(req) }) });
+    if (!t) throw notFound('Support request');
+    res.json({ data: t });
   } catch (e) { next(e); }
 };
 
@@ -88,7 +97,7 @@ export const postByIdResolve: RequestHandler = async (req, res, next) => {
   try {
     const t = await SupportRequest.findOneAndUpdate({ _id: idParam(req), status: 'open' }, { status: 'resolved', resolvedAt: new Date() }, { returnDocument: 'after' });
     if (!t) throw new HttpError(409, 'invalid_state', 'Only an open request can be resolved');
-    await pushNotification(t.clerkUserId, { title: `${t.ref} resolved`, url: `/portal/support?request=${t.id}` });
+    for (const to of new Set([t.clerkUserId, t.openedBy ?? t.clerkUserId])) await pushNotification(to, { title: `${t.ref} resolved`, url: `/portal/support?request=${t.id}` });
     await audit(req, 'support.resolve', t.id, `${t.ref} resolved`);
     await notify({ to: t.email, template: 'support-done', data: { ticket_ref: t.ref, issue_summary: t.subject }, dedupeKey: `support-done-${t.id}-${t.resolvedAt!.getTime()}` }); // it can be opened again and resolved again
     res.json({ data: t });
@@ -129,6 +138,7 @@ export const postMeetings: RequestHandler = async (req, res, next) => {
     const email = await getUserEmail(req.principal!.clerkUserId);
     if (!email) throw new HttpError(503, 'identity_unavailable', 'We could not confirm your email address. Please try again shortly.');
     const m = await Meeting.create({ clerkUserId: ownerOf(req), email, ...b });
+    if (!isStaff(req)) await recordEngagement({ account: ownerOf(req) }, 'meeting');
     await teamEvent(req, ownerOf(req), { kind: 'meeting', summary: `Asked for a meeting: ${m.title}`, url: '/portal/meetings' });
     await notifyStaff({ title: 'New meeting request', body: m.title, url: '/(app)/meetings' });
     res.status(201).json({ data: m });
@@ -141,6 +151,14 @@ export const getMeetings: RequestHandler = async (req, res, next) => {
     const queue = isStaff(req) && !req.query.clientId;
     const filter: Record<string, unknown> = queue ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req) };
     res.json({ data: (await Meeting.find(filter).sort({ createdAt: -1 }).limit(100)).map(shown) });
+  } catch (e) { next(e); }
+};
+
+export const getMeetingsById: RequestHandler = async (req, res, next) => {
+  try {
+    const m = await Meeting.findOne({ _id: idParam(req), ...(isStaff(req) ? {} : { clerkUserId: ownerOf(req) }) });
+    if (!m) throw notFound('Meeting');
+    res.json({ data: shown(m) });
   } catch (e) { next(e); }
 };
 
@@ -172,6 +190,8 @@ export const postMeetingsByIdConfirm: RequestHandler = async (req, res, next) =>
     if (!was || !m) throw notFound('Meeting');
     // Already confirmed, and now at another time: the client hears that it moved, and from when.
     const before = was.status === 'confirmed' && was.startsAt && was.startsAt.getTime() !== b.startsAt.getTime() ? was.startsAt : null;
+    // Same time, but a new length, time zone or link: the confirmation goes out again, also when it goes back to how it was.
+    const changed = was.status === 'confirmed' && (was.durationMinutes !== m.durationMinutes || was.timezone !== m.timezone || (!!m.link && was.link !== m.link));
     const note = { title: `${before ? 'Meeting moved' : 'Meeting confirmed'}: ${m.title}`, url: '/portal/meetings' };
     await pushNotification(m.clerkUserId, note, 'meetings');
     await pushToTeam(m.clerkUserId, note, 'meetings');
@@ -184,7 +204,8 @@ export const postMeetingsByIdConfirm: RequestHandler = async (req, res, next) =>
       await emailTeam({ ownerId: m.clerkUserId, template: 'meeting-moved', data: moved, dedupeKey: movedKey, alreadySent: [m.email], includeOwner: true });
       return void res.json({ data: shown(m) });
     }
-    const key = confirmKey(m);
+    const key = changed ? `meeting-confirm-${m.id}-u${m.updatedAt.getTime()}` : confirmKey(m);
+    if (was.status === 'confirmed' && !changed) return void res.json({ data: shown(m) }); // nothing new to say
     await notify({ to: m.email, recipientId: m.clerkUserId, template: 'meeting-confirm', data, dedupeKey: key });
     // The rest of the account (the owner too, when a member booked it) gets the same confirmation.
     await emailTeam({ ownerId: m.clerkUserId, template: 'meeting-confirm', data, dedupeKey: key, alreadySent: [m.email], includeOwner: true });

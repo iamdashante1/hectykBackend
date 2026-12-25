@@ -9,7 +9,9 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "lint": "oxlint"
+    "lint": "oxlint",
+    "launch-offer": "tsx src/scripts/launchOffer.ts",
+    "member-quotes": "tsx src/scripts/memberQuotes.ts"
   },
   "dependencies": {
     "@clerk/express": "^2.1.85",
