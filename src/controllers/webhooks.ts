@@ -1,3 +1,4 @@
+import { greetingName } from '../lib/greeting.js';
 import type { RequestHandler } from 'express';
 import { verifyWebhook } from '@clerk/express/webhooks';
 import { env } from '../config/env.js';
@@ -34,7 +35,7 @@ export const postClerk: RequestHandler = async (req, res, next) => {
         await notify({
           to: primary.email_address,
           template: 'welcome',
-          data: { client_name: u.first_name || primary.email_address.split('@')[0]!, dashboard_url: `${env.APP_URL}/portal` },
+          data: { client_name: greetingName([u.first_name, u.last_name].filter(Boolean).join(' ')) || primary.email_address.split('@')[0]!, dashboard_url: `${env.APP_URL}/portal` },
           dedupeKey: `welcome-${u.id}`,
         });
     }

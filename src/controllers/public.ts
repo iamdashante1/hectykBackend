@@ -1,10 +1,11 @@
+import { greetingName } from '../lib/greeting.js';
 import type { RequestHandler } from 'express';
 import { getAuth } from '@clerk/express';
 import { env } from '../config/env.js';
 import { clerkConfigured } from '../middleware/auth.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Subscriber } from '../models/Subscriber.js';
-import { INQUIRY_SUBJECTS, inquirySchema, newsletterSchema } from '../schemas/public.js';
+import { INQUIRY_SUBJECTS, type INQUIRY_SOURCES, inquirySchema, newsletterSchema } from '../schemas/public.js';
 import { teamAddress, type SendResult } from '../services/email.js';
 import { notify } from '../services/notify.js';
 import { notifyStaff } from '../services/push.js';
@@ -15,6 +16,7 @@ import { clientErrorSchema } from '../schemas/public.js';
 
 /** Handlers for routes/public.ts (wiring, paths and middleware live there). */
 
+const SOURCE_LABEL: Record<(typeof INQUIRY_SOURCES)[number], string> = { google: 'Google', ai: 'An AI assistant', instagram: 'Instagram', whatsapp: 'WhatsApp', referral: 'A friend or client', website: 'A website we made', other: 'Somewhere else' };
 export const SUBJECT_LABEL: Record<(typeof INQUIRY_SUBJECTS)[number], string> = { general: 'General question', website: 'Website or web app', ai: 'AI & automation', strategy: 'Strategy & consulting', partnership: 'Ongoing partnership', existing: 'Existing project or billing', other: 'Something else' };
 
 
@@ -39,9 +41,7 @@ export const postInquiries: RequestHandler = async (req, res, next) => {
           to,
           replyTo: body.email,
           template: 'inquiry-internal',
-          data: { client_full_name: body.name, email: body.email, message: body.subject ? `Subject: ${SUBJECT_LABEL[body.subject]}
-
-${body.message}` : body.message },
+          data: { client_full_name: body.name, email: body.email, message: [body.subject && `Subject: ${SUBJECT_LABEL[body.subject]}`, body.source && `Heard about us: ${SOURCE_LABEL[body.source]}`, body.message].filter(Boolean).join('\n\n') },
           dedupeKey: `inquiry-internal-${doc.id}`,
         })
       : { status: 'skipped', reason: 'no team address configured' };
@@ -51,7 +51,7 @@ ${body.message}` : body.message },
           to: body.email,
           template: 'inquiry-received',
           data: {
-            client_name: body.name.split(/\s+/)[0] ?? body.name,
+            client_name: greetingName(body.name),
             message: body.message,
             response_window: env.INQUIRY_RESPONSE_WINDOW,
             dashboard_url: `${env.APP_URL}/sign-up`,

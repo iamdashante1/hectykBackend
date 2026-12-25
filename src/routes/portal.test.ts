@@ -589,6 +589,10 @@ describe('inquiry subject', () => {
     expect((await request(app).post('/api/inquiries').send({ ...base, subject: 'website' })).status).toBe(201);
     expect((await request(app).post('/api/inquiries').send(base)).status).toBe(201);
     expect((await request(app).post('/api/inquiries').send({ ...base, subject: 'free-money' })).status).toBe(422);
+    // How they heard about us: optional, and only the listed answers.
+    expect((await request(app).post('/api/inquiries').send({ ...base, source: 'ai' })).status).toBe(201);
+    expect(await (await import('../models/Inquiry.js')).Inquiry.countDocuments({ source: 'ai' })).toBe(1);
+    expect((await request(app).post('/api/inquiries').send({ ...base, source: 'billboard' })).status).toBe(422);
     const { Inquiry } = await import('../models/Inquiry.js');
     expect((await Inquiry.findOne({ email: 'pat@example.com', subject: 'website' }))?.subject).toBe('website');
   });

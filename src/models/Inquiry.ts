@@ -1,10 +1,12 @@
 import { Schema, model } from 'mongoose';
+import { INQUIRY_SOURCES } from '../schemas/public.js';
 
 const inquirySchema = new Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 120 },
     email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
     subject: { type: String, enum: ['general', 'website', 'ai', 'strategy', 'partnership', 'existing', 'other'] },
+    source: { type: String, enum: INQUIRY_SOURCES }, // how they heard about us, if they said
     message: { type: String, required: true, trim: true, maxlength: 5000 },
     consent: { type: Boolean, required: true },
     // Set when the sender was signed in; never taken from the request body.

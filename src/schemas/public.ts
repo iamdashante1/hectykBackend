@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
 export const INQUIRY_SUBJECTS = ['general', 'website', 'ai', 'strategy', 'partnership', 'existing', 'other'] as const;
+/** "How did you hear about us?" on the contact form. The website and the app keep their own labels for these. */
+export const INQUIRY_SOURCES = ['google', 'ai', 'instagram', 'whatsapp', 'referral', 'website', 'other'] as const;
 export const inquirySchema = z.object({
   subject: z.enum(INQUIRY_SUBJECTS).optional(), // optional so older forms keep working
+  source: z.enum(INQUIRY_SOURCES).optional(),
   name: z.string().trim().min(1).max(120),
   email: z.string().trim().email().max(254),
   message: z.string().trim().min(10).max(5000),
