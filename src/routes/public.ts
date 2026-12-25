@@ -3,8 +3,10 @@ import rateLimit from 'express-rate-limit';
 import { getIssuePage } from '../controllers/newsletter.js';
 import { getPublicFlags } from '../controllers/flags.js';
 import * as c from '../controllers/public.js';
+import { getMeetingCalendar } from '../controllers/desk.js';
 import * as signing from '../controllers/signing.js';
 import * as proposals from '../controllers/proposals.js';
+import * as approvals from '../controllers/approvals.js';
 import { whenOn } from '../services/flags.js';
 
 // Unauthenticated write endpoints get a much tighter limit than the global one.
@@ -29,4 +31,10 @@ publicRouter.get('/proposal/:token', signLimit, proposals.getProposalPage);
 publicRouter.post('/proposal/:token', signLimit, express.urlencoded({ extended: false, limit: '4kb' }), proposals.postProposalAccept);
 publicRouter.get('/proposal/:token/pdf', signLimit, proposals.getProposalPdf);
 publicRouter.get('/proposal-pdf/:id/:n', signLimit, proposals.getSignedPdf);
+// Reviews for clients without an account: GET shows it, POST answers it. A long note needs more room than a name.
+const reviewForm = express.urlencoded({ extended: false, limit: '32kb' });
+publicRouter.get('/review/:token', signLimit, approvals.getReviewPage);
+publicRouter.post('/review/:token/approve', signLimit, reviewForm, approvals.postReviewApprove);
+publicRouter.post('/review/:token/changes', signLimit, reviewForm, approvals.postReviewChanges);
+publicRouter.get('/meeting-calendar/:id', signLimit, getMeetingCalendar); // "Add to calendar" in emails and the portal
 publicRouter.post('/client-errors', rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false }), c.postClientErrors);

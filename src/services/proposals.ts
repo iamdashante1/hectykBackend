@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { catalog, evaluate, type QuoteLine } from '../catalog/index.js';
+import { day } from '../lib/dates.js';
 import { HttpError } from '../lib/errors.js';
 import type { QuoteDoc } from '../models/Quote.js';
 
@@ -68,7 +69,6 @@ export function mirror(q: QuoteDoc, v: Version) {
 
 export const jmd = (n: number) => `$${n.toLocaleString('en-US')}`;
 export const proposalTitle = (q: QuoteDoc) => q.title || `${catalog.tiers.find((t) => t.id === q.tierId)?.name ?? 'Website'} for ${q.contact?.name ?? 'you'}`;
-const longDate = (d: Date) => new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'UTC' }).format(d);
 
 /** The proposal as a PDF (made on request, never stored). Helvetica only, so no font files ship with the server. */
 export function renderProposalPdf(q: QuoteDoc, v: Version): Promise<Buffer> {
@@ -87,7 +87,7 @@ export function renderProposalPdf(q: QuoteDoc, v: Version): Promise<Buffer> {
     doc.fillColor(ink).font('Helvetica-Bold').fontSize(18).text(proposalTitle(q), L);
     doc.moveDown(0.3);
     doc.font('Helvetica').fontSize(11).fillColor(muted).text(`Prepared for ${q.contact?.name ?? ''}${q.contact?.email ? ` (${q.contact.email})` : ''}`);
-    doc.text(`Date ${longDate(v.sentAt ?? v.createdAt ?? new Date())}${v.validUntil ? ` · Valid until ${longDate(v.validUntil)}` : ''}`);
+    doc.text(`Date ${day(v.sentAt ?? v.createdAt ?? new Date())}${v.validUntil ? ` · Valid until ${day(v.validUntil)}` : ''}`);
     doc.moveDown(1.5);
 
     const row = (a: string, b: string, c: string, opts: { bold?: boolean; color?: string } = {}) => {

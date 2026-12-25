@@ -338,3 +338,105 @@ describe('retainers', () => {
     expect(typeof (await request(app).get('/api/staff/queues').set(staff)).body.data.retainerDrafts).toBe('number');
   });
 });
+
+describe('fixes that must stay fixed', () => {
+  it('moving a retainer to a day that has passed bills this month instead of skipping it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-03-15T15:00:00Z') });
+    try {
+      const made = await request(app).post('/api/staff/retainers').set(staff).send({ clientId: 'user_day', clientName: 'Day', clientEmail: 'day@example.com', title: 'Care', dayOfMonth: 25, status: 'active', lines: [{ description: 'Care', quantity: 1, unitAmount: 100 }] });
+      expect(made.body.data.nextRunAt.slice(0, 10)).toBe('2027-03-25');
+      const move = (dayOfMonth: number) => request(app).patch(`/api/staff/retainers/${made.body.data._id}`).set(staff).send({ dayOfMonth });
+      expect((await move(10)).body.data.nextRunAt.slice(0, 10)).toBe('2027-03-10');
+      const { Retainer } = await import('../models/Retainer.js');
+      await Retainer.updateOne({ _id: made.body.data._id }, { $set: { lastPeriod: '2027-03', nextRunAt: new Date('2027-04-10T14:00:00Z') } });
+      expect((await move(5)).body.data.nextRunAt.slice(0, 10)).toBe('2027-04-05'); // March is billed: never twice
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a reminder moved to a new time goes off again', async () => {
+    const { ClientNote } = await import('../models/Admin.js');
+    const n = await ClientNote.create({ clientId: 'user_x', kind: 'note', body: 'Call', createdBy: 'staff_1', remindAt: new Date(), remindedAt: new Date() });
+    await request(app).patch(`/api/staff/notes/${n.id}`).set(staff).send({ remindAt: new Date(Date.now() + 864e5) }).expect(200);
+    expect((await ClientNote.findById(n.id))!.remindedAt).toBeUndefined();
+  });
+
+  it('clears an expense’s details with null, and leaves out what isn’t sent', async () => {
+    const x = (await request(app).post('/api/staff/expenses').set(staff).send({ date: new Date(), amount: 500, category: 'travel', vendor: '=1+1', note: null })).body.data;
+    const r = await request(app).patch(`/api/staff/expenses/${x._id}`).set(staff).send({ note: 'Taxi' });
+    expect(r.body.data).toMatchObject({ category: 'travel', vendor: '=1+1', note: 'Taxi' });
+    const csv = await request(app).get('/api/staff/reports/export.csv').set(staff);
+    expect(csv.text).toContain("'=1+1");
+    expect(csv.text).toContain(',-5.00,');
+    expect((await request(app).patch(`/api/staff/expenses/${x._id}`).set(staff).send({ vendor: null })).body.data.vendor).toBeUndefined();
+  });
+
+  it('answers broken requests as the caller’s mistake, not a server error', async () => {
+    expect((await request(app).post('/api/inquiries').set('Content-Type', 'application/json').send('{"name":')).status).toBe(400);
+    expect((await request(app).get('/api/projects?clientId=x').set(staff)).status).toBe(200);
+  });
+
+  it('an enquiry that failed to convert can be tried again', async () => {
+    const { Client } = await import('../models/Admin.js');
+    const { Inquiry } = await import('../models/Inquiry.js');
+    const q = await Inquiry.create({ name: 'Retry', email: 'retry@example.com', message: 'Hello there', consent: true });
+    const down = vi.spyOn(Client, 'create').mockRejectedValueOnce(new Error('down') as never);
+    const convert = () => request(app).post(`/api/staff/inquiries/${q.id}/convert`).set(staff).send({});
+    expect((await convert()).status).toBe(500);
+    down.mockRestore();
+    expect((await Inquiry.findById(q.id))!.status).not.toBe('converted');
+    expect((await convert()).status).toBe(200);
+  });
+
+  it('clears handover details with null, and keeps what isn’t sent', async () => {
+    const { Project } = await import('../models/Work.js');
+    const p = await Project.create({ clerkUserId: 'user_h', name: 'H', status: 'build' });
+    const put = (b: object) => request(app).put(`/api/handover/${p.id}`).set(staff).send({ checklist: [], guides: [], ...b });
+    await put({ liveUrl: 'https://h.example.com', maintenanceNote: 'Fridays' }).expect(200);
+    expect((await put({ maintenanceNote: null })).body.data.maintenanceNote).toBeUndefined();
+    expect((await put({})).body.data.liveUrl).toBe('https://h.example.com');
+  });
+
+  it('tasks stay with their milestone when milestones are reordered, renamed or removed', async () => {
+    const { movedTo } = await import('../services/milestoneTasks.js');
+    expect(movedTo(['A', 'B', 'C'], ['B', 'A', 'C'])).toEqual([1, 0, 2]);
+    expect(movedTo(['A', 'B', 'C'], ['A', 'C'])).toEqual([0, null, 1]);
+    expect(movedTo(['A', 'B'], ['A', 'B2'])).toEqual([0, 1]);
+    expect(movedTo(['A', 'A'], ['New', 'A', 'A'])).toEqual([2, 1]);
+    const { Project } = await import('../models/Work.js');
+    const { Task } = await import('../models/Admin.js');
+    const m = (title: string) => ({ title, done: false });
+    const p = await Project.create({ clerkUserId: 'user_m', name: 'M', status: 'build', milestones: ['A', 'B', 'C'].map(m) });
+    const [b, c] = await Task.create([1, 2].map((milestoneIndex) => ({ title: 'T', projectId: p.id, milestoneIndex, createdBy: 'staff_1' })));
+    await request(app).patch(`/api/projects/${p.id}`).set(staff).send({ milestones: ['C', 'A'].map(m) }).expect(200);
+    expect((await Task.findById(c.id))!.milestoneIndex).toBe(0);
+    expect((await Task.findById(b.id))!.milestoneIndex ?? null).toBeNull();
+  });
+
+  it('long alerts are shortened, not lost', async () => {
+    const { notifyStaff } = await import('../services/push.js');
+    const { Notification } = await import('../models/Desk.js');
+    await notifyStaff({ title: 'T'.repeat(400), body: 'B'.repeat(900) });
+    const n = await Notification.findOne({ title: /^TTT/ });
+    expect([n!.title.length, n!.body!.length]).toEqual([200, 500]);
+  });
+
+  it('counts only projects being worked on as active', async () => {
+    const { Project } = await import('../models/Work.js');
+    const count = async () => (await request(app).get('/api/staff/queues').set(staff)).body.data.activeProjects as number;
+    const before = await count();
+    await Project.create((['pitch', 'declined', 'paused', 'requested', 'launched', 'build'] as const).map((status) => ({ clerkUserId: 'user_q', name: status, status })));
+    expect(await count()).toBe(before + 1);
+  });
+
+  it('says so when unsubscribing could not be saved', async () => {
+    const { Subscriber } = await import('../models/Subscriber.js');
+    const { unsubscribeUrl } = await import('../services/newsletter.js');
+    const s = await Subscriber.create({ email: 'stay@example.com', status: 'subscribed' });
+    const u = new URL(unsubscribeUrl(s.id)!);
+    const down = vi.spyOn(Subscriber, 'updateOne').mockRejectedValueOnce(new Error('down') as never);
+    const r = await request(app).post(`${u.pathname}${u.search}`);
+    down.mockRestore();
+    expect(r.status).toBe(503);
+    expect(r.text).toContain('still subscribed');
+  });
+});

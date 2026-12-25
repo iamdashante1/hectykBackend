@@ -4,7 +4,7 @@ import { isStaff } from '../lib/access.js';
 import { HttpError } from '../lib/errors.js';
 import { isLocalClient } from '../lib/links.js';
 import { clerkConfigured } from '../middleware/auth.js';
-import { Contract } from '../models/Admin.js';
+import { Contract, DeviceToken } from '../models/Admin.js';
 import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
 import { Retainer } from '../models/Retainer.js';
@@ -53,6 +53,9 @@ export async function hasClientWork(id: string): Promise<boolean> {
   ]);
   return found.some(Boolean);
 }
+
+/** Studio access ended: their phones stop getting the team's alerts. Safe to run again. */
+export const stopStaffAlerts = (id: string) => DeviceToken.deleteMany({ clerkUserId: id, staff: true });
 
 /** An account became admin or team: takes it out of client teams, invitations and the newsletter. Safe to run again. */
 export async function stopBeingClient(id: string, email?: string) {

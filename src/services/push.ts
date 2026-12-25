@@ -10,6 +10,9 @@ export const STAFF_INBOX = 'staff';
 const log = (source: string, e: unknown) => logger.error({ source, message: e instanceof Error ? e.message : String(e) });
 
 type Note = { title: string; body?: string; url?: string };
+/** The Notification model refuses longer text, and a refused notice would be lost. */
+const cut = (t: string, max: number) => (t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t);
+const fit = (n: Note): Note => ({ ...n, title: cut(n.title, 200), ...(n.body ? { body: cut(n.body, 500) } : {}) });
 
 /**
  * Creates an in-app notification for a client. Never throws: a failed notification must not undo the action behind it.
@@ -20,7 +23,7 @@ export async function pushNotification(clerkUserId: string | undefined, n: Note,
   if (!clerkUserId) return;
   try {
     if (category && (await Preference.exists({ clerkUserId, [`inbox.${category}`]: false }))) return;
-    await Notification.create({ clerkUserId, ...n });
+    await Notification.create({ clerkUserId, ...fit(n) });
   } catch (e) { log('notification', e); }
 }
 
@@ -30,11 +33,11 @@ export async function pushNotification(clerkUserId: string | undefined, n: Note,
  * `url` is an admin-app route, e.g. "/(app)/enquiry/<id>". Never throws.
  */
 export async function notifyStaff(n: Note) {
-  try { await Notification.create({ clerkUserId: STAFF_INBOX, ...n }); }
+  try { await Notification.create({ clerkUserId: STAFF_INBOX, ...fit(n) }); }
   catch (e) { log('notification', e); }
   try {
     const tokens = (await DeviceToken.find({ staff: true }).select('token').lean()).map((t) => t.token);
-    await sendExpoPush(tokens, n);
+    await sendExpoPush(tokens, fit(n));
   } catch (e) { log('push', e); }
 }
 

@@ -93,3 +93,36 @@ describe('bank transfer payments', () => {
     expect((await request(app).get(`/api/invoices/${id}/pay-link`).set(staff)).status).toBe(404);
   });
 });
+
+describe('invoice dates and interrupted payments', () => {
+  it('refuses to issue a draft whose due day has passed, and lets it be cleared', async () => {
+    const id = (await request(app).post('/api/invoices').set(staff).send({ ...draft, dueDate: new Date(Date.now() - 2 * 864e5) })).body.data._id;
+    expect((await request(app).post(`/api/invoices/${id}/issue`).set(staff)).body.error.code).toBe('due_date_passed');
+    const cleared = await request(app).patch(`/api/invoices/${id}`).set(staff).send({ dueDate: null });
+    expect(cleared.body.data.dueDate).toBeUndefined();
+    const ok = await request(app).post(`/api/invoices/${id}/issue`).set(staff);
+    expect(ok.status).toBe(200);
+    expect(new Date(ok.body.data.dueDate).getTime()).toBeGreaterThan(Date.now() + 13 * 864e5);
+  });
+
+  it('issues a draft due earlier today', async () => {
+    const { startOfDay } = await import('../lib/dates.js');
+    const id = (await request(app).post('/api/invoices').set(staff).send({ ...draft, dueDate: startOfDay(new Date()) })).body.data._id;
+    expect((await request(app).post(`/api/invoices/${id}/issue`).set(staff)).status).toBe(200);
+  });
+
+  it('finishes a payment that was recorded but never marked paid, and tells the client once', async () => {
+    const id = await issuedInvoice();
+    const { Notification } = await import('../models/Desk.js');
+    await Payment.create({ invoiceId: id, provider: 'manual', providerOrderId: `manual-${id}`, amount: 6500000, currency: 'JMD', status: 'paid' });
+    const both = await Promise.all([1, 2].map(() => request(app).post(`/api/invoices/${id}/mark-paid`).set(staff)));
+    expect(both.some((r) => r.body.data?.status === 'paid')).toBe(true);
+    expect((await Invoice.findById(id))!.status).toBe('paid');
+    expect(await Payment.countDocuments({ invoiceId: id })).toBe(1);
+    expect(await Notification.countDocuments({ title: /Payment received/, url: `/portal/invoices/${id}` })).toBe(1);
+  });
+
+  it('refuses a currency that isn’t one', async () => {
+    expect((await request(app).post('/api/invoices').set(staff).send({ ...draft, currency: 'J$1' })).status).toBe(422);
+  });
+});

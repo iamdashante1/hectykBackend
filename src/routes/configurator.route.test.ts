@@ -98,3 +98,15 @@ describe('care plans come from the catalogue and are recorded, not priced', () =
     expect(r.body.error.code).toBe('invalid_care_plan');
   });
 });
+
+describe('a custom project', () => {
+  const ask = { tierId: 'custom', items: [], name: 'Alice', email: 'alice@example.com', consent: true };
+  it('can be asked for from the configurator with nothing priced, and is marked for scoping', async () => {
+    const r = await request(app).post('/api/quotes').set({ 'x-test-user': 'user_alice' }).send({ ...ask, answers: { pages: 40, multiSite: true, store: false, booking: 'none' } });
+    expect(r.status).toBe(201);
+    expect(r.body.data).toMatchObject({ estimateKind: 'custom', oneTimeTotal: 0, lines: [] });
+  });
+  it('is still refused as an empty add-on request', async () => {
+    expect((await request(app).post('/api/quotes').send(ask)).body.error.code).toBe('empty_quote');
+  });
+});

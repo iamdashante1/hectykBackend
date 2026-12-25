@@ -52,8 +52,14 @@ export async function describeUsers(ids: string[]): Promise<Record<string, UserS
 export async function searchUsers(query: string): Promise<UserSummary[]> {
   if (!clerkConfigured) return [];
   try {
-    const { data } = await clerkClient.users.getUserList({ query, limit: 20 });
-    return data.filter((u) => !['admin', 'team'].includes((u.publicMetadata as { role?: string })?.role ?? '')).map(summarise);
+    // The app opens with the whole list, so every page is read (up to 2,000 accounts, as in listStaff).
+    const people: Awaited<ReturnType<typeof clerkClient.users.getUserList>>['data'] = [];
+    for (let offset = 0; offset < 2000; offset += 500) {
+      const { data } = await clerkClient.users.getUserList({ ...(query ? { query } : {}), limit: 500, offset });
+      people.push(...data);
+      if (data.length < 500) break;
+    }
+    return people.filter((u) => !['admin', 'team'].includes((u.publicMetadata as { role?: string })?.role ?? '')).map(summarise);
   } catch { return []; }
 }
 

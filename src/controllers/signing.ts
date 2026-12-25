@@ -113,7 +113,12 @@ export const postSign: RequestHandler = async (req, res, next) => {
     // The file they're signing must be the one we sent: same bytes, same hash.
     const now = f ? await hashStoredFile(f).catch(() => null) : null;
     if (!now) return sendPage(res, 503, { title: 'We couldn’t check the document', body: 'Nothing was signed. Please try again in a few minutes.', tone: 'warn' });
-    if (now !== c.documentHash) return sendPage(res, 409, { title: 'This contract changed', body: 'The document is different from the one we sent, so it can’t be signed from this link. We’ve been told and will send you the current version.', tone: 'warn', link: home });
+    if (now !== c.documentHash) {
+      const person = c.signer?.name ?? 'The client';
+      await audit(req, 'contract.mismatch', c.id, `${person} couldn’t sign "${c.title}": the file isn’t the one that was sent`, `client:${c.signer?.email ?? 'unknown'}`);
+      await notifyStaff({ title: 'A contract can’t be signed', body: `${person} tried to sign “${c.title}”, but the file changed after it was sent. Send it again.`, url: `/(app)/contract/${c.id}` });
+      return sendPage(res, 409, { title: 'This contract changed', body: 'The document is different from the one we sent, so it can’t be signed from this link. We’ve been told and will send you the current version.', tone: 'warn', link: home });
+    }
 
     const at = new Date();
     const signature = { typedName: b.data.typedName, ip: req.ip ?? '', userAgent: String(req.get('user-agent') ?? '').slice(0, 300), at, documentHash: now };

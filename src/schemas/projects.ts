@@ -37,6 +37,7 @@ export const preferencesSchema = z.object({
   contrast: z.enum(['system', 'more']),
   links: z.boolean(),
   tourDone: z.boolean(),
+  cookiesSeen: z.boolean(),
   emails: z.object({ updates: z.boolean(), meetings: z.boolean(), invoices: z.boolean(), newsletter: z.boolean() }).partial(),
   inbox: z.object({ updates: z.boolean(), meetings: z.boolean(), invoices: z.boolean(), newsletter: z.boolean() }).partial(),
 }).partial();

@@ -2,7 +2,8 @@ import type { Response } from 'express';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-export type PageField = { name: string; label: string; type: 'text' | 'checkbox'; required?: boolean; maxLength?: number; autocomplete?: string };
+export type PageField = { name: string; label: string; type: 'text' | 'textarea' | 'checkbox'; required?: boolean; maxLength?: number; autocomplete?: string };
+export interface PageForm { action: string; label: string; fields?: PageField[] }
 export interface PageOptions {
   title: string;
   body: string;
@@ -13,15 +14,20 @@ export interface PageOptions {
   note?: string;
   link?: { href: string; label: string };
   /** A quieter second link, e.g. "Download PDF". */
-  secondaryLink?: { href: string; label: string };
-  form?: { action: string; label: string; fields?: PageField[] };
+  secondaryLink?: { href: string; label: string; newTab?: boolean };
+  form?: PageForm;
+  /** Another choice under the first, with its own heading and a quieter button, e.g. "Ask for changes". */
+  secondForm?: PageForm & { title: string };
 }
 
 const BTN = 'background:#F5F5F7;color:#08090B;font:inherit;font-weight:600;border:0;border-radius:999px;padding:14px 24px;cursor:pointer;text-decoration:none;display:inline-block';
-const field = (f: PageField) =>
+const BTN2 = BTN.replace('background:#F5F5F7;color:#08090B', 'background:#26272D;color:#F5F5F7');
+const BOX = 'box-sizing:border-box;width:100%;background:#08090B;color:#F5F5F7;font:inherit;font-size:17px;border:1px solid #3F3F46;border-radius:14px;padding:13px 14px';
+const formHtml = (f: PageForm, button: string) => `<form method="post" action="${esc(f.action)}" style="margin:0">${(f.fields ?? []).map(field).join('')}<button type="submit" style="${button}">${esc(f.label)}</button></form>`;
+const field = (f: PageField): string =>
   f.type === 'checkbox'
     ? `<label style="display:flex;gap:10px;align-items:flex-start;text-align:left;color:#D4D4D8;line-height:1.45;margin:0 0 18px"><input type="checkbox" name="${esc(f.name)}" value="yes"${f.required ? ' required' : ''} style="margin-top:3px;width:18px;height:18px;flex:none"><span>${esc(f.label)}</span></label>`
-    : `<label style="display:block;text-align:left;margin:0 0 16px"><span style="display:block;color:#A1A1AA;font-size:14px;margin-bottom:6px">${esc(f.label)}</span><input type="text" name="${esc(f.name)}"${f.required ? ' required' : ''}${f.maxLength ? ` maxlength="${f.maxLength}"` : ''}${f.autocomplete ? ` autocomplete="${esc(f.autocomplete)}"` : ''} style="box-sizing:border-box;width:100%;background:#08090B;color:#F5F5F7;font:inherit;font-size:17px;border:1px solid #3F3F46;border-radius:14px;padding:13px 14px"></label>`;
+    : `<label style="display:block;text-align:left;margin:0 0 16px"><span style="display:block;color:#A1A1AA;font-size:14px;margin-bottom:6px">${esc(f.label)}</span>${f.type === 'textarea' ? '<textarea rows="5"' : '<input type="text"'} name="${esc(f.name)}"${f.required ? ' required' : ''}${f.maxLength ? ` maxlength="${f.maxLength}"` : ''}${f.autocomplete ? ` autocomplete="${esc(f.autocomplete)}"` : ''} style="${BOX}${f.type === 'textarea' ? ';display:block;resize:vertical' : ''}">${f.type === 'textarea' ? '</textarea>' : ''}</label>`;
 
 /**
  * A small branded page for people who land on the API itself: the newsletter unsubscribe link, contract signing and
@@ -41,9 +47,10 @@ export function sendPage(res: Response, status: number, p: PageOptions) {
 <h1 style="font-size:24px;letter-spacing:-.03em;margin:0 0 10px">${esc(p.title)}</h1>
 <p style="color:#A1A1AA;line-height:1.5;margin:0 0 24px">${esc(p.body)}</p>
 ${facts}
-${p.note ? `<p style="color:#71717A;font-size:13px;line-height:1.5;margin:0 0 22px">${esc(p.note)}</p>` : ''}
-${p.secondaryLink ? `<p style="margin:0 0 22px"><a href="${esc(p.secondaryLink.href)}" style="color:#C8F542;font-weight:600">${esc(p.secondaryLink.label)}</a></p>` : ''}
-${p.form ? `<form method="post" action="${esc(p.form.action)}" style="margin:0">${(p.form.fields ?? []).map(field).join('')}<button type="submit" style="${BTN}">${esc(p.form.label)}</button></form>` : ''}
+${p.note ? `<p style="color:#71717A;font-size:13px;line-height:1.5;margin:0 0 22px;white-space:pre-line;overflow-wrap:anywhere">${esc(p.note)}</p>` : ''}
+${p.secondaryLink ? `<p style="margin:0 0 22px"><a href="${esc(p.secondaryLink.href)}"${p.secondaryLink.newTab ? ' target="_blank" rel="noopener noreferrer"' : ''} style="color:#C8F542;font-weight:600">${esc(p.secondaryLink.label)}</a></p>` : ''}
+${p.form ? formHtml(p.form, BTN) : ''}
+${p.secondForm ? `<div style="border-top:1px solid #26272D;margin:28px 0 0;padding:28px 0 0"><h2 style="font-size:18px;letter-spacing:-.02em;margin:0 0 16px">${esc(p.secondForm.title)}</h2>${formHtml(p.secondForm, BTN2)}</div>` : ''}
 ${p.link ? `<a href="${esc(p.link.href)}" style="${BTN}">${esc(p.link.label)}</a>` : ''}
 </main></body></html>`);
 }

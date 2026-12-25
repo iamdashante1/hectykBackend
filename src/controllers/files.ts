@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { canSeeProject, limitedProjects, ownerOf } from '../lib/access.js';
+import { Contract } from '../models/Admin.js';
 import { Project } from '../models/Work.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
 import { teamEvent } from '../services/teamEvents.js';
@@ -11,6 +12,7 @@ import { FileAsset } from '../models/FileAsset.js';
 import { cloudinary, clientFolder } from '../services/cloudinary.js';
 import { audit } from '../lib/audit.js';
 import { notify } from '../services/notify.js';
+import { pushNotification } from '../services/push.js';
 import { registerSchema } from '../schemas/files.js';
 
 /** Handlers for routes/files.ts (wiring, paths and middleware live there). */
@@ -89,6 +91,8 @@ export const deleteById: RequestHandler = async (req, res, next) => {
     const f = await FileAsset.findById(req.params.id).catch(() => null);
     if (!f || !canSeeFile(req, f)) throw notFound('File');
     if (req.principal!.role === 'client' && f.uploadedBy !== req.principal!.clerkUserId) throw new HttpError(403, 'forbidden', 'Files the Hectyk team shared with you can only be removed by the team');
+    // The signed document is the evidence, and one out for signing is checked against this file.
+    if (await Contract.exists({ fileId: f.id, status: { $in: ['sent', 'signed'] } })) throw new HttpError(409, 'in_contract', 'This file belongs to a contract that was sent or signed, so it can’t be deleted');
     await cloudinary.uploader.destroy(f.publicId, { resource_type: f.resourceType, type: 'authenticated' });
     await f.deleteOne();
     if (req.principal!.role !== 'client') await audit(req, 'file.delete', f.id, `File "${f.name}" deleted`);
@@ -114,12 +118,14 @@ export const postByIdAnnounce: RequestHandler = async (req, res, next) => {
     const f = await FileAsset.findById(req.params.id).catch(() => null);
     if (!f) throw notFound('File');
     const data = { file_name: f.name, project_name: b.projectName, project_url: env.PORTAL_ENABLED ? `${env.APP_URL}/portal/files` : shareUrl(f, 7) };
-    const r = await notify({ to: b.clientEmail, template: 'file', data, dedupeKey: `file-${f.id}` });
+    const r = await notify({ to: b.clientEmail, recipientId: f.clerkUserId, template: 'file', data, dedupeKey: `file-${f.id}` });
     // Everyone else on the account who can see the file's project hears about it in the portal (a share link is never emailed to them).
     if (env.PORTAL_ENABLED) {
       await emailTeam({ ownerId: f.clerkUserId, template: 'file', data, dedupeKey: `file-${f.id}`, projectId: f.projectId, strict: true, alreadySent: [b.clientEmail], includeOwner: true });
       const project = f.projectId ? await Project.findById(f.projectId).select('name').lean().catch(() => null) : null;
-      await pushToTeam(f.clerkUserId, { title: `New file: ${f.name}`, body: project?.name, url: '/portal/files' }, 'updates', { projectId: f.projectId, strict: true });
+      const note = { title: `New file: ${f.name}`, body: project?.name, url: '/portal/files' };
+      await pushNotification(f.clerkUserId, note, 'updates');
+      await pushToTeam(f.clerkUserId, note, 'updates', { projectId: f.projectId, strict: true });
     }
     await audit(req, 'file.announce', f.id, `File "${f.name}" sent to ${b.clientEmail}`);
     res.json({ data: { email: r.status } });

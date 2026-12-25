@@ -9,6 +9,7 @@ export const supportRouter = Router();
 supportRouter.use(requireAuth);
 supportRouter.post('/', clientsOnly, whenOn('support'), c.postSupport);
 supportRouter.get('/', c.getSupport);
+supportRouter.post('/:id/replies', whenOn('support'), c.postSupportByIdReplies);
 supportRouter.post('/:id/resolve', requireRole('admin', 'team'), c.postByIdResolve);
 
 // ---- notifications (always the caller's own) ----

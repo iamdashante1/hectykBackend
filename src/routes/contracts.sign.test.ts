@@ -128,6 +128,9 @@ describe('contract signing', () => {
     const r = await sign(path);
     expect(r.status).toBe(409);
     expect((await Contract.findById(id))!.status).toBe('sent');
+    // The page says we've been told, so we are.
+    const { Notification } = await import('../models/Desk.js');
+    expect(await Notification.countDocuments({ clerkUserId: 'staff', url: `/(app)/contract/${id}`, title: 'A contract can’t be signed' })).toBe(1);
   });
 
   it('requires the typed name and the consent box', async () => {

@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { audit } from '../lib/audit.js';
+import { ymd } from '../lib/dates.js';
 import { idParam, isStaff } from '../lib/access.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { env } from '../config/env.js';
@@ -13,7 +14,7 @@ import { toSummary } from '../services/clients.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Invoice } from '../models/Invoice.js';
 import { describeUsers, inviteUser } from '../services/identity.js';
-import { date, clientBody, noteBody, expenseBody, taskBody, expoToken } from '../schemas/admin.js';
+import { date, clientBody, noteBody, expenseBody, expensePatch, taskBody, expoToken } from '../schemas/admin.js';
 import { refuseStaff } from '../services/staffAccounts.js';
 import { linkExistingAccount, moveRecords } from '../services/projectClaims.js';
 
@@ -40,9 +41,8 @@ export const localId = (req: Request) => {
 };
 
 // ---------- report export (CSV: paid/issued invoices and expenses in a date range) ----------
-export const csv = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-
-export const ymd = (d?: Date | null) => (d ? new Date(d).toISOString().slice(0, 10) : '');
+/** Text a spreadsheet would run as a formula gets a ' in front; plain numbers don't. */
+export const csv = (v: unknown) => { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 // ---------- contracts (tracked by hand) ----------
 export const NEXT_CONTRACT: Record<string, string[]> = { draft: ['sent', 'void'], sent: ['signed', 'void', 'draft'], signed: ['void'], void: [] };
@@ -96,8 +96,6 @@ export const postInquiriesByIdConvert: RequestHandler = async (req, res, next) =
     if (!q) throw notFound('Enquiry');
     if (q.status === 'converted') throw new HttpError(409, 'invalid_state', 'This enquiry is already converted');
     await refuseStaff({ email: q.email });
-    q.status = 'converted';
-    await q.save();
     // While the portal is offline there is nothing to invite them to: they become a client without an account instead.
     let clientId: string | undefined;
     if (!env.PORTAL_ENABLED) {
@@ -106,6 +104,8 @@ export const postInquiriesByIdConvert: RequestHandler = async (req, res, next) =
       clientId = `${LOCAL_PREFIX}${c.id}`;
     }
     const invited = env.PORTAL_ENABLED && invite ? await inviteUser(q.email, q.name) : 'skipped';
+    q.status = 'converted'; // last, so a try that failed can be made again
+    await q.save();
     await audit(req, 'inquiry.convert', q.id, `Enquiry from ${q.name} converted${invited === 'sent' ? ', portal invite sent' : clientId ? ', added as a client' : ''}`);
     res.json({ data: q, meta: { invite: invited, clientId } });
   } catch (e) { next(e); }
@@ -213,7 +213,7 @@ export const patchNotesByNoteId: RequestHandler = async (req, res, next) => {
     if (!n) throw notFound('Note');
     if (b.kind) n.kind = b.kind;
     if (b.body) n.body = b.body;
-    if (b.remindAt !== undefined) n.set('remindAt', b.remindAt ?? undefined);
+    if (b.remindAt !== undefined) n.set({ remindAt: b.remindAt ?? undefined, remindedAt: undefined }); // a new time reminds again
     if (b.done !== undefined) n.set('doneAt', b.done ? new Date() : undefined);
     await n.save();
     res.json({ data: n });
@@ -242,7 +242,7 @@ export const getExpenses: RequestHandler = async (req, res, next) => {
 
 export const postExpenses: RequestHandler = async (req, res, next) => {
   try {
-    const x = await Expense.create({ ...expenseBody.parse(req.body), createdBy: me(req) });
+    const x = await Expense.create({ ...Object.fromEntries(Object.entries(expenseBody.parse(req.body)).filter(([, v]) => v !== null)), createdBy: me(req) });
     await audit(req, 'expense.create', x.id, `Expense ${x.vendor ?? x.category} ${(x.amount / 100).toFixed(2)} ${x.currency}`);
     res.status(201).json({ data: x });
   } catch (e) { next(e); }
@@ -250,8 +250,11 @@ export const postExpenses: RequestHandler = async (req, res, next) => {
 
 export const patchExpensesById: RequestHandler = async (req, res, next) => {
   try {
-    const x = await Expense.findByIdAndUpdate(idParam(req), expenseBody.partial().parse(req.body), { returnDocument: 'after', runValidators: true });
+    const b = expensePatch.parse(req.body);
+    const x = await Expense.findById(idParam(req));
     if (!x) throw notFound('Expense');
+    applyNullable(x, b);
+    await x.save();
     await audit(req, 'expense.update', x.id, `Expense ${x.vendor ?? x.category} updated`);
     res.json({ data: x });
   } catch (e) { next(e); }

@@ -61,4 +61,4 @@ export function sentOrThrow(r: SendResult): { status: 'accepted' } | { status: '
 
 export const money = (minor: number, currency: string) =>
   new Intl.NumberFormat('en', { style: 'currency', currency }).format(minor / 100);
-export const day = (d: Date) => new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'UTC' }).format(d);
+export { day } from '../lib/dates.js';

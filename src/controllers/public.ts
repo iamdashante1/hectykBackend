@@ -9,6 +9,7 @@ import { INQUIRY_SUBJECTS, type INQUIRY_SOURCES, inquirySchema, newsletterSchema
 import { teamAddress, type SendResult } from '../services/email.js';
 import { notify } from '../services/notify.js';
 import { notifyStaff } from '../services/push.js';
+import { reportProblem, safePath } from '../services/problems.js';
 import { sendPage } from '../lib/page.js';
 import { sendWelcome, unsubscribeTokenValid } from '../services/newsletter.js';
 import { logger } from '../lib/logger.js';
@@ -91,7 +92,9 @@ export const postNewsletter: RequestHandler = async (req, res, next) => {
 export const getNewsletterUnsubscribe: RequestHandler = async (req, res) => {
   const id = unsubTarget(req);
   if (!id) return sendPage(res, 404, { title: 'This link isn’t valid', body: 'Check you used the whole link from the email, or reply to any newsletter and we’ll remove you.', tone: 'warn', link: home });
-  const sub = await Subscriber.findById(id).catch(() => null);
+  let sub;
+  try { sub = await Subscriber.findById(id); }
+  catch { return sendPage(res, 503, { title: 'Please try again', body: 'We couldn’t open this page just now. Try again in a few minutes, or reply to any newsletter and we’ll remove you.', tone: 'warn', link: home }); }
   if (!sub || sub.status === 'unsubscribed') return sendPage(res, 200, { title: 'You’re unsubscribed', body: 'You won’t receive any more newsletter emails from Hectyk.', link: home });
   sendPage(res, 200, { title: 'Unsubscribe from Hectyk’s newsletter?', body: `${sub.email} will stop receiving “Notes from the studio”.`, form: { action: req.originalUrl, label: 'Unsubscribe' } });
 };
@@ -99,7 +102,11 @@ export const getNewsletterUnsubscribe: RequestHandler = async (req, res) => {
 export const postNewsletterUnsubscribe: RequestHandler = async (req, res) => {
   const id = unsubTarget(req);
   if (!id) return sendPage(res, 404, { title: 'This link isn’t valid', body: 'Reply to any newsletter and we’ll remove you.', tone: 'warn', link: home });
-  await Subscriber.updateOne({ _id: id, status: { $ne: 'unsubscribed' } }, { status: 'unsubscribed', unsubscribedAt: new Date() }).catch(() => {});
+  try { await Subscriber.updateOne({ _id: id, status: { $ne: 'unsubscribed' } }, { status: 'unsubscribed', unsubscribedAt: new Date() }); }
+  catch (e) {
+    logger.error({ source: 'unsubscribe', message: e instanceof Error ? e.message : String(e) });
+    return sendPage(res, 503, { title: 'That didn’t work', body: 'You’re still subscribed, because we couldn’t save the change. Please try again in a few minutes, or reply to any newsletter and we’ll remove you.', tone: 'warn', link: home });
+  }
   sendPage(res, 200, { title: 'You’re unsubscribed', body: 'You won’t receive any more newsletter emails from Hectyk. Changed your mind? Sign up again any time at hectyk.com.', link: home });
 };
 
@@ -107,5 +114,6 @@ export const postClientErrors: RequestHandler = (req, res) => {
   const parsed = clientErrorSchema.safeParse(req.body);
   if (!parsed.success) return void res.status(204).end(); // beacons can't act on errors; just drop malformed ones
   logger.error({ source: 'client', ...parsed.data });
+  void reportProblem('Website', `On ${safePath(parsed.data.path)}`);
   res.status(204).end();
 };

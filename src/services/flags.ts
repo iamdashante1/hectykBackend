@@ -19,6 +19,7 @@ export const FLAGS = {
   'team-invites': { group: 'Client portal', label: 'Team invitations', about: 'Clients inviting people to their account', off: 'Team invitations are paused right now. Please check back soon.' },
   'invoice-reminders': { group: 'Automatic', label: 'Invoice reminders', about: 'Emails about invoices that are due or late' },
   'meeting-reminders': { group: 'Automatic', label: 'Meeting reminders', about: 'Emails before a meeting' },
+  'problem-alerts': { group: 'Automatic', label: 'Problem alerts', about: 'A notification to the team when the website or the API has an error' },
   'newsletter-new-accounts': { group: 'Automatic', label: 'Newsletter for new clients', about: 'New client accounts are subscribed when they join' },
 } as const satisfies Record<string, { group: string; label: string; about: string; off?: string }>;
 export type FlagKey = keyof typeof FLAGS;

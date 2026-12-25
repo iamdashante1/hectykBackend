@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import { timezone as zone } from './common.js';
 import { https } from './handover.js';
 
 /** Request validation for POST /projects/:id/emails: which email, and the words only a person can supply. */
 const short = z.string().trim().min(1).max(200);
 const date = z.coerce.date();
-const timezone = z.string().max(60).refine((tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } }, 'Unknown time zone').default('America/Jamaica');
+const timezone = zone.default('America/Jamaica');
 
 export const projectEmailSchema = z.discriminatedUnion('template', [
   z.object({ template: z.literal('kickoff'), startDate: date, needs: z.array(short).max(10).default([]) }).strict(),

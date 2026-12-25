@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { catalog, priceQuote } from '../catalog/index.js';
 import { checkFit, quoteTriggers } from '../catalog/recommend.js';
 import { HttpError, notFound, unauthorized } from '../lib/errors.js';
+import { logger } from '../lib/logger.js';
 import { idParam, isStaff } from '../lib/access.js';
 import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
@@ -48,7 +49,7 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
     if (fit) throw new HttpError(422, fit.code, fit.message);
     if (b.carePlanId && !catalog.carePlans.some((c) => c.id === b.carePlanId)) throw new HttpError(422, 'invalid_care_plan', 'Unknown care plan');
     const care = catalog.carePlans.find((c) => c.id === b.carePlanId);
-    const priced = priceQuote(b.tierId, b.items, { growthModule: b.growthModule });
+    const priced = priceQuote(b.tierId, b.items, { growthModule: b.growthModule, described: !!b.answers });
     const triggers = b.answers ? quoteTriggers(b.answers, priced.tier.id) : [];
     const estimateKind = priced.estimateKind === 'fixed' && triggers.length ? 'from' : priced.estimateKind;
     const quote = await Quote.create({
@@ -72,7 +73,7 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
       ].filter(Boolean).join('\n');
       await notify({
         to, template: 'inquiry-internal',
-        data: { client_full_name: b.name, email: b.email, message: `Quote ${quote.number} (${priced.tier.name}, ${estimateKind === 'fixed' ? 'fixed estimate' : 'from'})\n${lines}\nOne-time ${money(priced.oneTimeTotal)}${priced.monthlyTotal ? `, monthly ${money(priced.monthlyTotal)}` : ''}\n${extra}\n\n${b.message ?? ''}`.trim() },
+        data: { client_full_name: b.name, email: b.email, message: `Quote ${quote.number} (${priced.tier.name}, ${estimateKind === 'fixed' ? 'fixed estimate' : estimateKind === 'custom' ? 'priced after scoping' : 'from'})\n${lines}\nOne-time ${money(priced.oneTimeTotal)}${priced.monthlyTotal ? `, monthly ${money(priced.monthlyTotal)}` : ''}\n${extra}\n\n${b.message ?? ''}`.trim() },
         dedupeKey: `quote-internal-${quote.id}`,
       });
     }
@@ -128,35 +129,48 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     const owner = existing.clerkUserId || existing.clientId || b.clerkUserId;
     if (!owner) throw new HttpError(422, 'owner_required', 'This quote is not linked to an account; supply clerkUserId');
     await refuseStaff({ id: owner });
-    const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { status: 'converted' }, { returnDocument: 'after' });
-    if (!q) throw new HttpError(409, 'invalid_state', 'Only an accepted quote that has not been converted can be converted');
+    const refused = new HttpError(409, 'invalid_state', 'Only an accepted quote that has not been converted can be converted');
+    if (existing.status !== 'accepted') throw refused;
 
     // Invoices hold minor units (x100) so they line up with the payment provider; recurring lines are not invoiced here.
     // The version the client accepted (old quotes without versions: their own lines).
-    const v = versionsOf(q).find((x) => x.n === q.acceptedVersion) ?? currentOf(q);
-    const contact = q.contact!;
+    const v = versionsOf(existing).find((x) => x.n === existing.acceptedVersion) ?? currentOf(existing);
+    const contact = existing.contact!;
     const lineItems = invoiceLines(v.lines.filter((l) => l.billing === 'one-time'), v.discount);
-    if (!lineItems.length) throw new HttpError(422, 'nothing_to_invoice', 'This proposal has no one-time lines to invoice');
-    const invoice = await Invoice.create({
-      number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: contact.name, clientEmail: contact.email, currency: q.currency,
-      lineItems, total: lineItems.reduce((s, l) => s + l.unitAmount, 0), status: 'draft', dueDate: new Date(Date.now() + b.dueDays * 864e5),
-    });
-    const project = await Project.create({ clerkUserId: owner, name: b.projectName, tierId: q.tierId, quoteId: q._id });
-    const addons = v.lines.filter((l) => l.kind === 'addon');
-    await DeliveryItem.insertMany(addons.map((l) => ({ clerkUserId: owner, quoteId: q._id, projectId: project._id, addonId: l.id, name: l.name, qty: l.qty, billing: l.billing })));
-    q.invoiceId = invoice._id; q.projectId = project._id;
-    await q.save();
-    // Monthly lines and the care plan become a retainer, paused: billing starts only when staff switch it on.
-    const care = catalog.carePlans.find((c) => c.id === q.carePlanId);
-    const monthly = [
-      ...v.lines.filter((l) => l.billing === 'monthly').map((l) => ({ description: l.name, quantity: l.qty, unitAmount: l.unitPrice * 100 })),
-      ...(care ? [{ description: `${care.name} care plan`, quantity: 1, unitAmount: care.fromMonthly * 100 }] : []),
-    ];
-    const retainer = monthly.length
-      ? await Retainer.create({ clientId: owner, clientName: contact.name, clientEmail: contact.email, title: `${b.projectName}: monthly`, projectId: project.id, quoteId: q.id, lines: monthly, currency: q.currency, dayOfMonth: Math.min(new Date().getUTCDate(), 28), status: 'paused' })
-      : null;
-    await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" and draft ${invoice.number}${retainer ? ' (+ paused retainer)' : ''}`);
-    res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice.id, projectId: project.id, deliveryItems: addons.length, retainerId: retainer?.id ?? null } });
+    if (!lineItems.length) throw new HttpError(422, 'nothing_to_invoice', 'This proposal has no one-time lines to invoice. Set up its monthly billing as a retainer instead');
+    // Everything that can be refused has been: from here the status is what stops a second conversion.
+    const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { status: 'converted' }, { returnDocument: 'after' });
+    if (!q) throw refused;
+    const undo: (() => Promise<unknown>)[] = [() => Quote.updateOne({ _id: id }, { $set: { status: 'accepted' }, $unset: { invoiceId: 1, projectId: 1 } })];
+    try {
+      const invoice = await Invoice.create({
+        number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: contact.name, clientEmail: contact.email, currency: q.currency,
+        lineItems, total: lineItems.reduce((s, l) => s + l.unitAmount, 0), status: 'draft', dueDate: new Date(Date.now() + b.dueDays * 864e5),
+      });
+      undo.push(() => invoice.deleteOne());
+      const project = await Project.create({ clerkUserId: owner, name: b.projectName, tierId: q.tierId, quoteId: q._id });
+      undo.push(() => project.deleteOne(), () => DeliveryItem.deleteMany({ projectId: project._id }));
+      const addons = v.lines.filter((l) => l.kind === 'addon');
+      await DeliveryItem.insertMany(addons.map((l) => ({ clerkUserId: owner, quoteId: q._id, projectId: project._id, addonId: l.id, name: l.name, qty: l.qty, billing: l.billing })));
+      q.invoiceId = invoice._id; q.projectId = project._id;
+      await q.save();
+      // Monthly lines and the care plan become a retainer, paused: billing starts only when staff switch it on.
+      const care = catalog.carePlans.find((c) => c.id === q.carePlanId);
+      const monthly = [
+        ...v.lines.filter((l) => l.billing === 'monthly').map((l) => ({ description: l.name, quantity: l.qty, unitAmount: l.unitPrice * 100 })),
+        ...(care ? [{ description: `${care.name} care plan`, quantity: 1, unitAmount: care.fromMonthly * 100 }] : []),
+      ];
+      undo.push(() => Retainer.deleteMany({ quoteId: q.id }));
+      const retainer = monthly.length
+        ? await Retainer.create({ clientId: owner, clientName: contact.name, clientEmail: contact.email, title: `${b.projectName}: monthly`, projectId: project.id, quoteId: q.id, lines: monthly, currency: q.currency, dayOfMonth: Math.min(new Date().getUTCDate(), 28), status: 'paused' })
+        : null;
+      await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" and draft ${invoice.number}${retainer ? ' (+ paused retainer)' : ''}`);
+      res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice.id, projectId: project.id, deliveryItems: addons.length, retainerId: retainer?.id ?? null } });
+    } catch (e) {
+      // Cut off part-way: take back what was made, so it can be converted again.
+      for (const step of undo.reverse()) await step().catch((x) => logger.error({ source: 'quote-convert', message: x instanceof Error ? x.message : String(x) }));
+      throw e;
+    }
   } catch (e) { next(e); }
 };
 

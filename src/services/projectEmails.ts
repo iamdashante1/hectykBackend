@@ -1,14 +1,19 @@
 import { createHash } from 'node:crypto';
 import { HttpError } from '../lib/errors.js';
 import { env } from '../config/env.js';
+import { calendarDay, day } from '../lib/dates.js';
 import { isLocalClient, portalLink } from '../lib/links.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
+import type { ApprovalDoc } from '../models/Approval.js';
+import { Approval } from '../models/Approval.js';
 import { EmailLog } from '../models/EmailLog.js';
 import { Handover } from '../models/Handover.js';
 import { Quote, type QuoteDoc } from '../models/Quote.js';
 import type { ProjectEmail, Sender } from '../schemas/projectEmails.js';
+import { logger } from '../lib/logger.js';
+import { askForApproval, isReview, stillWaiting } from './approvals.js';
 import { contactEmail, contactFirstName } from './clients.js';
-import { day, notify, sentOrThrow } from './notify.js';
+import { notify, sentOrThrow } from './notify.js';
 import { ensureCodes } from './projectClaims.js';
 import { proposalTitle } from './proposals.js';
 import { pushNotification } from './push.js';
@@ -32,20 +37,20 @@ async function compose(p: ProjectLike, b: ProjectEmail, direct?: Direct): Promis
     case 'kickoff': {
       const quote = p.quoteId ? await Quote.findById(p.quoteId).select('number').lean() : null;
       return {
-        data: { ...base, start_date: day(b.startDate), proposal_ref: quote?.number ?? '', next_milestone: p.milestones.find((m) => !m.done)?.title ?? '', ...Object.fromEntries(b.needs.map((n, i) => [`need_${i + 1}`, n])) },
-        note: `${p.name}: we start on ${day(b.startDate)}`,
+        data: { ...base, start_date: calendarDay(b.startDate), proposal_ref: quote?.number ?? '', next_milestone: p.milestones.find((m) => !m.done)?.title ?? '', ...Object.fromEntries(b.needs.map((n, i) => [`need_${i + 1}`, n])) },
+        note: `${p.name}: we start on ${calendarDay(b.startDate)}`,
       };
     }
     case 'design-review':
-      return { data: { ...base, deliverable_name: b.deliverable, review_url: b.previewUrl, review_deadline: b.reviewBy ? day(b.reviewBy) : '' }, note: `Ready for review: ${b.deliverable}` };
+      return { data: { ...base, deliverable_name: b.deliverable, review_url: b.previewUrl, review_deadline: b.reviewBy ? calendarDay(b.reviewBy) : '' }, note: `Ready for review: ${b.deliverable}` };
     case 'design-approved':
-      return { data: { ...base, deliverable_name: b.deliverable, approved_by: b.approvedBy, approval_date: day(b.approvedOn ?? new Date()), next_phase: b.nextPhase ?? '' }, note: `Approved: ${b.deliverable}` };
+      return { data: { ...base, deliverable_name: b.deliverable, approved_by: b.approvedBy, approval_date: b.approvedOn ? calendarDay(b.approvedOn) : day(new Date()), next_phase: b.nextPhase ?? '' }, note: `Approved: ${b.deliverable}` };
     case 'revision': {
       const ref = formatRef('REV', await nextSeq('revision'));
       return { data: { ...base, deliverable_name: b.deliverable, revision_ref: ref, revision_summary: b.summary }, note: `We’ve got your changes (${ref})` };
     }
     case 'timeline':
-      return { data: { ...base, date_name: b.dateName, previous_date: day(b.previousDate), updated_date: day(b.updatedDate), change_reason: b.reason ?? '' }, note: `${p.name}: ${b.dateName} moves to ${day(b.updatedDate)}` };
+      return { data: { ...base, date_name: b.dateName, previous_date: calendarDay(b.previousDate), updated_date: calendarDay(b.updatedDate), change_reason: b.reason ?? '' }, note: `${p.name}: ${b.dateName} moves to ${calendarDay(b.updatedDate)}` };
     case 'final-review':
       return { data: { ...base, staging_url: b.stagingUrl }, note: `${p.name} is ready for your final review` };
     case 'maintenance': {
@@ -79,10 +84,17 @@ export async function sendProjectEmail(p: ProjectLike, b: ProjectEmail, direct?:
   const known = p.clerkUserId ? await contactEmail(p.clerkUserId) : null, to = direct?.to ?? known;
   if (!to) throw new HttpError(422, 'no_client_email', 'This client has no email address');
   const own = !!known && to.toLowerCase() === known.toLowerCase();
-  const key = `${p.id ? projectMailKey(p.id) : 'direct-mail-'}${b.template}-${createHash('sha256').update(JSON.stringify(own && p.id ? b : [b, to.toLowerCase(), p.name])).digest('hex').slice(0, 16)}${b.template === 'project-id' ? `-${Math.floor(Date.now() / 3_600_000)}` : ''}`;
+  const words = createHash('sha256').update(JSON.stringify(own && p.id ? b : [b, to.toLowerCase(), p.name])).digest('hex').slice(0, 16);
+  let key = `${p.id ? projectMailKey(p.id) : 'direct-mail-'}${b.template}-${words}${b.template === 'project-id' ? `-${Math.floor(Date.now() / 3_600_000)}` : ''}`;
   if (await EmailLog.exists({ dedupeKey: key, status: 'accepted' })) throw new HttpError(409, 'already_sent', b.template === 'project-id' ? 'You sent this within the last hour. Ask them to check their spam folder' : 'This email was already sent');
+  if (p.id && isReview(b) && await stillWaiting(p.id, words)) throw new HttpError(409, 'already_sent', 'You already sent this, and it’s waiting for their answer');
   const { data, note } = await compose(p, b, direct);
+  // A review asks the client a question. Each round is its own record and its own email, even in the same words.
+  const asked = isReview(b) ? await askForApproval(p, b, { to, own, words }) : null;
+  if (asked) { key = `${key}-${asked.approval.id}`; data.answer_url = asked.url; }
   const result = sentOrThrow(await notify({ to, recipientId: own ? p.clerkUserId : undefined, template: b.template, data, dedupeKey: key, sender }));
+  // They turned these emails off. With an account they still see it in the portal; without one nobody has the link.
+  if (asked) await (result.status === 'opted_out' && asked.page ? asked.approval.deleteOne() : Approval.updateOne({ _id: asked.approval._id }, { $set: { emailedAt: new Date() } }));
   if (note && own && p.id) {
     const bell = { title: note.slice(0, 200), url: `/portal/projects/${p.id}` };
     await pushNotification(p.clerkUserId, bell, 'updates');
@@ -90,6 +102,26 @@ export async function sendProjectEmail(p: ProjectLike, b: ProjectEmail, direct?:
     await emailTeam({ ownerId: p.clerkUserId, template: b.template, data, dedupeKey: key, projectId: p.id, alreadySent: [to], sender });
   }
   return result;
+}
+
+/**
+ * The client answered a review: their copy ("Approved" or "We've got your changes"), and their team's. Never throws, so the answer stands.
+ * `pageUrl`: the private page of a client without an account, for the button that otherwise opens the portal.
+ */
+export async function sendAnswerEmail(p: ProjectLike, a: ApprovalDoc, pageUrl?: string) {
+  try {
+    const deliverable = a.title.replace(/^The /, 'the '), name = a.answer?.name ?? '';
+    const b: ProjectEmail = a.status === 'approved' ? { template: 'design-approved', deliverable, approvedBy: name } : { template: 'revision', deliverable, summary: a.answer?.note ?? '' };
+    const { data, note } = await compose(p, b);
+    if (pageUrl) data.project_url = pageUrl;
+    const key = `${projectMailKey(p.id)}${b.template}-${a.id}`, known = pageUrl ? a.sentTo : (await contactEmail(p.clerkUserId)) ?? a.sentTo;
+    await notify({ to: known, recipientId: p.clerkUserId, template: b.template, data, dedupeKey: key });
+    if (pageUrl || !note) return;
+    const bell = { title: note.slice(0, 200), url: `/portal/projects/${p.id}` };
+    await pushNotification(p.clerkUserId, bell, 'updates');
+    await pushToTeam(p.clerkUserId, bell, 'updates', { projectId: p.id });
+    await emailTeam({ ownerId: p.clerkUserId, template: b.template, data, dedupeKey: key, projectId: p.id, alreadySent: [known] });
+  } catch (e) { logger.error({ source: 'approval-email', message: e instanceof Error ? e.message : String(e) }); }
 }
 
 /** The client accepted: online, or staff recorded a yes given on a call. Once per proposal; never throws. */

@@ -4,6 +4,7 @@ import { catalog } from '../catalog/index.js';
 import { env } from '../config/env.js';
 import { idParam } from '../lib/access.js';
 import { audit } from '../lib/audit.js';
+import { dayIsOver } from '../lib/dates.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { sendPage } from '../lib/page.js';
 import { apiUrl, hashToken, linkTokenShape, newLinkToken, pathSignatureValid, signPath } from '../lib/tokens.js';
@@ -58,7 +59,7 @@ export const postVersion: RequestHandler = async (req, res, next) => {
     const cur = currentOf(q);
     if (!cur.sentAt) throw new HttpError(409, 'draft_exists', `Version ${cur.n} hasn’t been sent yet: edit it instead`);
     ensureVersions(q);
-    const built = buildVersion(cur, b, versionsOf(q).length + 1, req.principal!.clerkUserId);
+    const built = buildVersion(q, cur, b, versionsOf(q).length + 1, req.principal!.clerkUserId);
     q.versions.push(built.v);
     mirror(q, built.v);
     q.set('needsQuote', built.needsQuote);
@@ -80,7 +81,7 @@ export const patchVersion: RequestHandler = async (req, res, next) => {
     if (cur.n !== n) throw new HttpError(409, 'not_current', `Only the current version (${cur.n}) can be edited`);
     if (cur.sentAt) throw new HttpError(409, 'version_sent', `Version ${n} was sent and can’t change: make a new version`);
     ensureVersions(q);
-    const built = buildVersion(cur, b, n, req.principal!.clerkUserId);
+    const built = buildVersion(q, cur, b, n, req.principal!.clerkUserId);
     const i = q.versions.findIndex((v) => v.n === n);
     q.set(`versions.${i}`, { ...built.v, createdAt: cur.createdAt ?? new Date() });
     mirror(q, built.v);
@@ -92,12 +93,13 @@ export const patchVersion: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
-function buildVersion(base: Version, b: z.infer<typeof versionSchema>, n: number, by: string) {
+function buildVersion(q: QuoteDoc, base: Version, b: z.infer<typeof versionSchema>, n: number, by: string) {
   const input = {
     tierId: b.tierId ?? base.tierId, items: b.items ?? base.items, customLines: b.customLines ?? base.customLines,
-    discount: b.discount ?? base.discount, growthModule: b.growthModule,
+    discount: b.discount ?? base.discount, growthModule: b.growthModule ?? q.growthModule ?? undefined, // their Momentum module makes some add-ons free
   };
   const p = priceVersion(input);
+  if (b.growthModule) q.growthModule = b.growthModule;
   const v: Version = {
     n, tierId: input.tierId, items: input.items, customLines: input.customLines, lines: p.lines, discount: input.discount,
     oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion,
@@ -112,10 +114,11 @@ export const postSend: RequestHandler = async (req, res, next) => {
   try {
     if (!apiUrl('/')) throw new HttpError(503, 'links_unconfigured', 'Sending proposals needs API_PUBLIC_URL set on the server');
     const q = await load(req);
-    if (!['requested', 'proposed', 'expired'].includes(q.status)) throw new HttpError(409, 'invalid_state', `A ${q.status} proposal can’t be sent`);
+    if (!BUILDABLE.includes(q.status)) throw new HttpError(409, 'invalid_state', `A ${q.status} proposal can’t be sent`);
     const cur = currentOf(q);
     if (cur.sentAt) throw new HttpError(409, 'version_sent', `Version ${cur.n} was already sent: make a new version to send changes`);
-    if (cur.validUntil && cur.validUntil < new Date()) throw new HttpError(422, 'expired_date', 'The “valid until” date has passed');
+    if (!cur.lines.length) throw new HttpError(422, 'empty_proposal', 'Add at least one line with a price first');
+    if (cur.validUntil && dayIsOver(cur.validUntil)) throw new HttpError(422, 'expired_date', 'The “valid until” date has passed');
     ensureVersions(q);
     const i = q.versions.findIndex((v) => v.n === cur.n);
     q.versions[i]!.sentAt = new Date();
@@ -123,6 +126,8 @@ export const postSend: RequestHandler = async (req, res, next) => {
     q.viewTokenHash = hash;
     q.viewTokenExpiresAt = new Date(Date.now() + LINK_DAYS * 86_400_000);
     q.status = 'proposed';
+    // Agreed once, then declined, and now a new offer: the earlier yes doesn't count for it.
+    q.set({ acceptedVersion: undefined, acceptance: undefined });
     await q.save();
     const viewUrl = apiUrl(`/api/proposal/${token}`)!;
     const email = await notify({
@@ -198,7 +203,7 @@ export const getProposalPage: RequestHandler = async (req, res, next) => {
     if (q.status === 'accepted' || q.status === 'converted')
       return sendPage(res, 200, { ...base, body: `You accepted version ${q.acceptedVersion} on ${day(q.acceptance?.at ?? new Date())}. Thank you. We’ll be in touch with next steps.` });
     if (q.status !== 'proposed') return sendPage(res, 200, { ...base, tone: 'warn', body: `This proposal is ${q.status}. Reply to our email if you’d like to pick it up again.` });
-    if (v.validUntil && v.validUntil < new Date()) return sendPage(res, 200, { ...base, tone: 'warn', body: `This proposal was valid until ${day(v.validUntil)}. Reply to our email and we’ll refresh it.` });
+    if (v.validUntil && dayIsOver(v.validUntil)) return sendPage(res, 200, { ...base, tone: 'warn', body: `This proposal was valid until ${day(v.validUntil)}. Reply to our email and we’ll refresh it.` });
     sendPage(res, 200, {
       ...base,
       body: `Proposal ${q.number}, version ${v.n}, for ${q.contact?.name ?? 'you'}.${v.validUntil ? ` Valid until ${day(v.validUntil)}.` : ''}`,
@@ -221,7 +226,7 @@ export const postProposalAccept: RequestHandler = async (req, res, next) => {
     if (!q || !v) return invalidLink(res);
     if (q.status === 'accepted' || q.status === 'converted') return sendPage(res, 200, { title: 'Already accepted', body: 'Thank you. We’ll be in touch with next steps.', link: home });
     if (q.status !== 'proposed') return sendPage(res, 409, { title: 'This proposal isn’t open', body: `It is ${q.status}. Reply to our email if you’d like to pick it up again.`, tone: 'warn', link: home });
-    if (v.validUntil && v.validUntil < new Date()) return sendPage(res, 409, { title: 'This proposal has expired', body: 'Reply to our email and we’ll refresh it.', tone: 'warn', link: home });
+    if (v.validUntil && dayIsOver(v.validUntil)) return sendPage(res, 409, { title: 'This proposal has expired', body: 'Reply to our email and we’ll refresh it.', tone: 'warn', link: home });
     const b = acceptFormSchema.safeParse(req.body ?? {});
     if (!b.success) return sendPage(res, 422, { title: 'Almost there', body: 'Type your full name and tick the box to accept. Use your browser’s Back button to try again.', tone: 'warn' });
 

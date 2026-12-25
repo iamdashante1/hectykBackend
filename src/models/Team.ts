@@ -53,7 +53,7 @@ export const inviteState = (i: { status?: string | null; expiresAt?: Date | null
  */
 export const TEAM_EVENT_KINDS = [
   'invite', 'invite_cancel', 'join', 'decline', 'remove', 'leave', 'access', 'transfer',
-  'file', 'meeting', 'meeting_cancel', 'support', 'project_request', 'onboarding',
+  'file', 'meeting', 'meeting_cancel', 'support', 'project_request', 'approval', 'onboarding',
 ] as const;
 const teamEventSchema = new Schema(
   {

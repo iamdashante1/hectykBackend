@@ -6,9 +6,11 @@ import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './lib/errors.js';
+import { alertOnError } from './middleware/alertOnError.js';
 import { requestLog } from './lib/logger.js';
 import { authenticate, clerkConfigured } from './middleware/auth.js';
 import { adminRouter, devicesRouter, tasksRouter } from './routes/admin.js';
+import { approvalsRouter } from './routes/approvals.js';
 import { configuratorRouter } from './routes/configurator.js';
 import { filesRouter } from './routes/files.js';
 import { invoicesRouter } from './routes/invoices.js';
@@ -53,6 +55,7 @@ export function createApp() {
   app.use('/api/delivery', deliveryRouter);
   app.use('/api/onboarding', onboardingRouter);
   app.use('/api/preferences', preferencesRouter);
+  app.use('/api/approvals', approvalsRouter);
   app.use('/api/support', supportRouter);
   app.use('/api/notifications', notificationsRouter);
   app.use('/api/meetings', meetingsRouter);
@@ -67,6 +70,7 @@ export function createApp() {
   app.use('/api/devices', devicesRouter);
 
   app.use(notFoundHandler);
+  app.use(alertOnError);
   app.use(errorHandler);
   return app;
 }

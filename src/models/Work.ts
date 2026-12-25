@@ -77,6 +77,7 @@ const preferenceSchema = new Schema(
     contrast: { type: String, enum: ['system', 'more'], default: 'system' },
     links: { type: Boolean, default: false },
     tourDone: { type: Boolean, default: false }, // finished or skipped the dashboard tour, so it doesn't start again
+    cookiesSeen: { type: Boolean, default: false }, // has seen the portal's cookie notice
     emails: {
       updates: { type: Boolean, default: true },
       meetings: { type: Boolean, default: true },

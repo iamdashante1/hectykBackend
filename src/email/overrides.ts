@@ -42,6 +42,12 @@ const withCode = (why: string): Override => (t, d) => (d.code ? {
   ],
 } : t);
 
+/** Join (when there is a video link) and Add to calendar. Without a video link the button opens the portal's Meetings page. */
+const meetingLinks = (d: Record<string, string>): Block[] => [
+  d.meeting_url ? ['cta', 'Join meeting', 'meeting_url'] : ['cta', 'View meeting', 'dashboard_url'],
+  ...(d.calendar_url ? [['link', 'Add to calendar', 'calendar_url']] : []),
+];
+
 export const OVERRIDES: Record<string, Override> = {
   verify: withCode('Confirm it’s you'),
   reset: withCode('Reset your password'),
@@ -61,19 +67,36 @@ export const OVERRIDES: Record<string, Override> = {
       ['cta', 'View project', 'project_url'],
     ],
   }),
-  'design-review': (t) => ({
+  // With answer_url the client approves or asks for changes online. Without it (sent to someone who can't answer) they reply.
+  'design-review': (t, d) => ({
     ...t,
     pre: '{{deliverable_name}} is ready. Tell us what you think.',
     req: ['project_name', 'deliverable_name', 'review_url'],
+    opt: ['review_deadline', 'answer_url'],
     blocks: [
       ['eyebrow', '{{project_name}}'],
       ['h1', '{{deliverable_name}} is ready for review'],
       ['p', 'This is a preview, not the live website. Look at the layout, the order of the content and the pictures.'],
       ['panel', [['For review', '{{deliverable_name}}'], ['Status', { badge: 'Awaiting review', tone: 'warn' }], ['Review by', '{{review_deadline}}']]],
-      ['p', 'Happy with it, or want changes? Reply to this email and tell us.'],
-      ['cta', 'See the preview', 'review_url'],
+      ...(d.answer_url
+        ? [['p', 'Happy with it, or want changes? Tell us online. It takes a minute.'], ['cta', 'Review and answer', 'answer_url'], ['link', 'Open the preview', 'review_url']]
+        : [['p', 'Happy with it, or want changes? Reply to this email and tell us.'], ['cta', 'See the preview', 'review_url']]),
     ],
   }),
+  'final-review': (t, d) => (d.answer_url ? {
+    ...t,
+    pre: 'Your website is finished. One last look before it goes live.',
+    opt: [...t.opt, 'answer_url'],
+    blocks: [
+      ['badgeRow', 'Preview · not public', 'warn'],
+      ['h1', 'Your website is ready for final review'],
+      ['panel', [['Project', '{{project_name}}'], ['Preview', '{{staging_url}}']]],
+      ['p', 'Before we launch:'],
+      ['steps', [['Check every page on your phone and computer', 'now'], ['Check your contact details and prices', 'next'], ['Approve it, or ask for changes', 'next']]],
+      ['cta', 'Review and answer', 'answer_url'],
+      ['link', 'Open the preview', 'staging_url'],
+    ],
+  } : t),
   'design-approved': (t) => ({
     ...t,
     pre: 'Your approval is recorded.',
@@ -110,15 +133,20 @@ export const OVERRIDES: Record<string, Override> = {
       ['cta', 'View project', 'project_url'],
     ],
   }),
-  // No join link is stored for meetings, so the button opens the Meetings page.
-  'meeting-moved': (t) => ({
+  'meeting-confirm': (t, d) => ({
     ...t,
-    opt: ['meeting_format'],
+    opt: ['meeting_url', 'calendar_url', 'meeting_format'],
+    blocks: [...t.blocks.filter((b) => b[0] !== 'cta' && b[0] !== 'small'), ...meetingLinks(d), ['small', 'Need a different time? Reply to this email.']],
+  }),
+  'meeting-moved': (t, d) => ({
+    ...t,
+    opt: ['meeting_url', 'calendar_url', 'meeting_format'],
     blocks: [
       ['eyebrow', 'New time'],
       ['h1', '{{meeting_title}} has a new time'],
       ['panel', [['Was', '{{previous_meeting}}'], ['Now', '{{meeting_date}}, {{meeting_time}} ({{timezone}})'], ['Where', '{{meeting_format}}']]],
-      ['cta', 'View meeting', 'dashboard_url'],
+      ...meetingLinks(d),
+      ...(d.calendar_url ? [['small', 'Already added the old time to your calendar? Adding it again should update it. If you see both, delete the old one.']] : []),
       ['small', 'Can’t make it? Reply to this email.'],
     ],
   }),
@@ -219,8 +247,24 @@ export const OVERRIDES: Record<string, Override> = {
       ['cta', 'Open handover', 'handover_url'],
     ],
   }),
-  // Meetings have no join link stored; the button opens the portal's Meetings page instead of an empty "Join meeting".
-  'meeting-reminder': (t) => ({ ...t, blocks: t.blocks.map((b) => (b[0] === 'cta' ? ['cta', 'View meeting', 'dashboard_url'] : b)) }),
+  'meeting-reminder': (t, d) => ({
+    ...t,
+    pre: '{{meeting_time}} {{timezone}}.',
+    opt: ['meeting_url', 'calendar_url', 'meeting_format', 'duration'],
+    blocks: [...t.blocks.filter((b) => b[0] !== 'cta'), ...meetingLinks(d), ['small', 'Can’t make it? Reply to this email.']],
+  }),
+  // What the team wrote, one paragraph per line (line_1, line_2…).
+  'support-reply': (t, d) => ({
+    ...t,
+    blocks: [
+      ['eyebrow', 'Support · {{ticket_ref}}'],
+      ['h1', 'We’ve replied to your request'],
+      ['panel', [['Your request', '{{issue_summary}}']]],
+      ...listOf(d, 'line').map((l) => ['p', l, true]),
+      ['cta', 'Reply in your portal', 'reply_url'],
+      ['small', 'Replying there keeps everything about this request in one place.'],
+    ],
+  }),
   // The designed copy is sample text ("You're now an Owner"). Used for team access changes: removed from a team,
   // invoice access given or taken away.
   permission: (t) => ({

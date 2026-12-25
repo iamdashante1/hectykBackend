@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { logger } from '../lib/logger.js';
 import { JobLock } from '../models/JobLock.js';
 import { flagOn, type FlagKey } from '../services/flags.js';
+import { reportProblem } from '../services/problems.js';
 
 export interface Job {
   name: string;
@@ -56,6 +57,7 @@ export async function runOnce(job: Job, owner: string, now = new Date()): Promis
     const error = e instanceof Error ? e.message : String(e);
     await release(job.name, owner, job.everyMs, { error }).catch(() => {});
     log('error', { job: job.name, error });
+    await reportProblem('Automatic job', job.name);
     return null;
   }
 }

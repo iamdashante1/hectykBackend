@@ -46,13 +46,15 @@ export const patchRetainer: RequestHandler = async (req, res, next) => {
     if (b.lines) r.set('lines', b.lines);
     const dayChanged = b.dayOfMonth !== undefined && b.dayOfMonth !== r.dayOfMonth;
     if (b.dayOfMonth !== undefined) r.dayOfMonth = b.dayOfMonth;
-    const before = r.status;
+    const before = r.status, planned = r.nextRunAt;
     if (b.status && b.status !== r.status) {
       r.status = b.status;
       if (b.status === 'ended') r.endedAt = new Date();
     }
     // Next run: from now, never in a month already billed. Cleared whenever it isn't active.
     if (r.status === 'active' && (before !== 'active' || dayChanged)) r.nextRunAt = nextRun(r.dayOfMonth, new Date(), r.lastPeriod);
+    // Moved to a day that has passed already: the month that was still to be billed is drafted now, not skipped.
+    if (r.status === 'active' && before === 'active' && dayChanged && planned && period(planned) < period(r.nextRunAt!)) r.nextRunAt = nextRun(r.dayOfMonth, new Date(`${period(planned)}-01T00:00:00Z`));
     if (r.status !== 'active') r.nextRunAt = undefined;
     await r.save();
     const what = b.status && b.status !== before ? { active: 'switched on', paused: 'paused', ended: 'ended' }[b.status] : 'edited';

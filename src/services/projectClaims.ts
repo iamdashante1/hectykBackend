@@ -8,6 +8,7 @@ import { AuditEvent, Client, ClientNote, Contract, Task } from '../models/Admin.
 import { Meeting, Notification, SupportRequest } from '../models/Desk.js';
 import { FileAsset } from '../models/FileAsset.js';
 import { Handover } from '../models/Handover.js';
+import { Approval } from '../models/Approval.js';
 import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
 import { Retainer } from '../models/Retainer.js';
@@ -45,7 +46,7 @@ export async function ensureCodes<T extends { id?: string; clerkUserId: string; 
 /** Moves everything filed under one client id to another. Can be run again: it only changes what still has the old id. */
 export async function moveRecords(from: string, to: string): Promise<number> {
   const moved = await Promise.all([
-    ...([Project, Invoice, FileAsset, DeliveryItem, Handover, Meeting, SupportRequest, Quote, Notification] as unknown as import('mongoose').Model<{ clerkUserId: string }>[])
+    ...([Project, Invoice, FileAsset, DeliveryItem, Handover, Meeting, SupportRequest, Quote, Notification, Approval] as unknown as import('mongoose').Model<{ clerkUserId: string }>[])
       .map((M) => M.updateMany({ clerkUserId: from }, { $set: { clerkUserId: to } })),
     ...([Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<{ clientId: string }>[])
       .map((M) => M.updateMany({ clientId: from }, { $set: { clientId: to } })),

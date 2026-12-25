@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EXPENSE_CATEGORIES, NOTE_KINDS } from '../models/Admin.js';
+import { currency } from './common.js';
 import { AUDIENCES, NEWSLETTER_HOSTS } from '../models/Subscriber.js';
 
 /** Request validation for routes/admin.ts. */
@@ -15,10 +16,12 @@ export const noteBody = z.object({ kind: z.enum(NOTE_KINDS).default('note'), bod
 
 // ---------- expenses ----------
 export const expenseBody = z.object({
-  date, amount: z.number().int().min(0).max(1e12), currency: z.string().length(3).default('JMD'),
-  category: z.enum(EXPENSE_CATEGORIES).default('other'), vendor: z.string().trim().max(120).optional(),
-  note: z.string().trim().max(1000).optional(), projectId: z.string().max(40).optional(), fileId: z.string().max(40).optional(),
+  date, amount: z.number().int().min(0).max(1e12), currency: currency.default('JMD'),
+  category: z.enum(EXPENSE_CATEGORIES).default('other'), vendor: z.string().trim().max(120).nullable().optional(),
+  note: z.string().trim().max(1000).nullable().optional(), projectId: z.string().max(40).nullable().optional(), fileId: z.string().max(40).nullable().optional(),
 });
+/** An edit: what's left out stays (never reset to a default), and null clears it. */
+export const expensePatch = expenseBody.extend({ currency, category: z.enum(EXPENSE_CATEGORIES) }).partial();
 
 // ---------- newsletter ----------
 const words = (max: number) => z.string().trim().max(max).optional();

@@ -97,6 +97,17 @@ describe('private client files', () => {
     expect((await request(app).get(`/api/files/${id}/download`).set(alice)).status).toBe(404);
   });
 
+  it('keeps a file that a sent or signed contract depends on', async () => {
+    const { Contract } = await import('../models/Admin.js');
+    uploaded.set('hectyk/clients/user_alice/deal', { bytes: 10, format: 'pdf' });
+    const id = (await request(app).post('/api/files').set(alice).send({ publicId: 'hectyk/clients/user_alice/deal', resourceType: 'raw', name: 'deal.pdf' })).body.data._id;
+    const c = await Contract.create({ clientId: 'user_alice', title: 'Deal', fileId: id, status: 'signed' });
+    expect((await request(app).delete(`/api/files/${id}`).set(alice)).status).toBe(409);
+    expect(uploaded.has('hectyk/clients/user_alice/deal')).toBe(true);
+    await Contract.updateOne({ _id: c._id }, { status: 'draft' });
+    expect((await request(app).delete(`/api/files/${id}`).set(alice)).status).toBe(204);
+  });
+
   it('removes and rejects an upload over the size limit', async () => {
     uploaded.set('hectyk/clients/user_alice/huge', { bytes: 60 * 1024 * 1024, format: 'zip' });
     const r = await request(app).post('/api/files').set(alice).send({ publicId: 'hectyk/clients/user_alice/huge', resourceType: 'raw', name: 'huge.zip' });

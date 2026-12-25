@@ -49,7 +49,7 @@ export interface Evaluation {
   estimateKind: 'fixed' | 'from' | 'custom';
 }
 export type PricedQuote = Evaluation;
-export interface PriceContext { growthModule?: string }
+export interface PriceContext { growthModule?: string; /** A custom project described in words: having nothing to price yet is fine. */ described?: boolean }
 
 /**
  * The only place a quote total is computed. The browser may show a preview, but whatever it sends is reduced to
@@ -115,7 +115,7 @@ export function evaluate(tierId: string, items: { id: string; qty: number }[], c
   for (const p of picks) for (const r of p.a.requires ?? []) if (!picks.some((x) => x.a.id === r))
     issues.push({ code: 'missing_dependency', id: p.a.id, message: `${p.a.name} requires ${catalog.addons.find((x) => x.id === r)?.name ?? r}` });
 
-  if (!lines.length && !needsQuote.length && !issues.length) issues.push({ code: 'empty_quote', message: 'Choose a tier with a price, or at least one add-on' });
+  if (!lines.length && !needsQuote.length && !issues.length && !(ctx.described && tier.id === 'custom')) issues.push({ code: 'empty_quote', message: 'Choose a tier with a price, or at least one add-on' });
   const sum = (b: string) => lines.filter((l) => l.billing === b).reduce((s, l) => s + l.lineTotal, 0);
   const estimateKind = tier.id === 'custom' ? 'custom' : needsQuote.length ? 'from' : 'fixed';
   return { tier, lines, included, needsQuote, issues, oneTimeTotal: sum('one-time'), monthlyTotal: sum('monthly'), estimateKind };

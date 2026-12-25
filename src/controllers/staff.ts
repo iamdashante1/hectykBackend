@@ -4,7 +4,7 @@ import { audit } from '../lib/audit.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { clerkConfigured, forgetRole } from '../middleware/auth.js';
 import { findUserByEmail, inviteStaff, listStaff, revokeStaffInvitation, setStaffRole } from '../services/identity.js';
-import { hasClientWork, stopBeingClient } from '../services/staffAccounts.js';
+import { hasClientWork, stopBeingClient, stopStaffAlerts } from '../services/staffAccounts.js';
 
 /**
  * Handlers for routes/staff.ts: who has studio access (admin or team) and changing it. Admin only. Roles live in Clerk
@@ -82,6 +82,7 @@ export const deleteStaffById: RequestHandler = async (req, res, next) => {
       if (current.role === 'admin' && (await adminCount()) <= 1) throw new HttpError(409, 'last_admin', 'There must always be at least one admin');
       await setStaffRole(id, null);
       forgetRole(id);
+      await stopStaffAlerts(id);
       await audit(req, 'staff.revoke', id, `${current.email}'s ${current.role} access removed`);
     }
     res.status(204).end();

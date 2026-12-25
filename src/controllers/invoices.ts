@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import type { Request } from 'express';
+import { dayIsOver } from '../lib/dates.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { ownerOf, scopeUserId } from '../lib/access.js';
 import { Invoice, Payment } from '../models/Invoice.js';
@@ -50,11 +51,11 @@ export const postInvoices: RequestHandler = async (req, res, next) => {
 // Drafts can be edited freely; once issued an invoice is immutable (void it and issue a new one instead).
 export const patchById: RequestHandler = async (req, res, next) => {
   try {
-    const b = createSchema.omit({ clerkUserId: true }).partial().parse(req.body);
+    const b = createSchema.omit({ clerkUserId: true }).extend({ dueDate: createSchema.shape.dueDate.nullable() }).partial().parse(req.body);
     const inv = await Invoice.findById(req.params.id).catch(() => null);
     if (!inv) throw notFound('Invoice');
     if (inv.status !== 'draft') throw new HttpError(409, 'invalid_state', 'Only a draft can be edited; issued invoices are immutable');
-    inv.set(b);
+    inv.set({ ...b, ...(b.dueDate === null ? { dueDate: undefined } : {}) }); // null clears it: 14 days from when it's issued
     if (b.lineItems) inv.total = b.lineItems.reduce((s, l) => s + l.quantity * l.unitAmount, 0);
     await inv.save();
     await audit(req, 'invoice.update', inv.id, `Draft ${inv.number} edited`);
@@ -67,6 +68,7 @@ export const postByIdIssue: RequestHandler = async (req, res, next) => {
     const inv = await Invoice.findById(req.params.id).catch(() => null);
     if (!inv) throw notFound('Invoice');
     if (inv.status !== 'draft') throw new HttpError(409, 'invalid_state', 'Only a draft can be issued; issued invoices are immutable');
+    if (inv.dueDate && dayIsOver(inv.dueDate)) throw new HttpError(422, 'due_date_passed', 'The due date on this draft has passed. Edit the draft and pick a new one first');
     inv.status = 'issued';
     inv.issuedAt = new Date();
     inv.dueDate ??= new Date(Date.now() + 14 * 864e5);
@@ -116,15 +118,14 @@ export const postByIdMarkPaid: RequestHandler = async (req, res, next) => {
     const inv = await Invoice.findById(req.params.id).catch(() => null);
     if (!inv) throw notFound('Invoice');
     if (inv.status !== 'issued') throw new HttpError(409, 'invalid_state', `Only an issued invoice can be marked paid; this one is ${inv.status}`);
-    const fresh = await Payment.updateOne(
+    await Payment.updateOne(
       { providerOrderId: `manual-${inv.id}` },
       { $setOnInsert: { invoiceId: inv._id, provider: 'manual', providerOrderId: `manual-${inv.id}`, amount: inv.total, currency: inv.currency, status: 'paid' } },
       { upsert: true },
     );
-    if (fresh.upsertedCount) {
-      inv.status = 'paid';
-      inv.paidAt = new Date();
-      await inv.save();
+    // Whoever turns it paid sends the news, so two taps send it once, and a try that was cut off after the payment can be finished.
+    const done = await Invoice.findOneAndUpdate({ _id: inv._id, status: 'issued' }, { $set: { status: 'paid', paidAt: new Date() } }, { returnDocument: 'after' });
+    if (done) {
       const paid = { paid_amount: money(inv.total, inv.currency), currency: inv.currency, payment_date: day(new Date()), invoice_number: inv.number };
       await notify({ to: inv.clientEmail, template: 'paid', data: paid, dedupeKey: `paid-manual-${inv.id}` });
       await emailTeam({ ownerId: inv.clerkUserId, template: 'paid', data: paid, dedupeKey: `paid-manual-${inv.id}`, billing: true, alreadySent: [inv.clientEmail] });
@@ -133,7 +134,7 @@ export const postByIdMarkPaid: RequestHandler = async (req, res, next) => {
       await pushToTeam(inv.clerkUserId, note, undefined, { billing: true });
       await audit(req, 'invoice.paid', inv.id, `${inv.number} marked paid (manual payment)`);
     }
-    res.json({ data: inv });
+    res.json({ data: done ?? await Invoice.findById(inv._id) });
   } catch (e) { next(e); }
 };
 

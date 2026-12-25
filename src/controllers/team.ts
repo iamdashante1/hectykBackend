@@ -440,7 +440,7 @@ export const getStaffQueues: RequestHandler = async (_req, res, next) => {
     const [meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts] = await Promise.all([
       Meeting.countDocuments({ status: 'requested' }), SupportRequest.countDocuments({ status: 'open' }),
       Invoice.countDocuments({ status: 'draft' }), Invoice.countDocuments({ status: 'issued' }),
-      DeliveryItem.countDocuments({ status: open as never }), Project.countDocuments({ status: { $ne: 'launched' } }),
+      DeliveryItem.countDocuments({ status: open as never }), Project.countDocuments({ status: { $in: ['onboarding', 'design', 'build', 'review'] } }),
       Invoice.countDocuments({ status: 'draft', retainerId: { $type: 'string' } }), // monthly drafts waiting to be issued
     ]);
     res.json({ data: { meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts } });

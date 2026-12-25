@@ -1,7 +1,7 @@
 import { PHASES } from '../email/overrides.js';
 import { portalLink } from '../lib/links.js';
 import { Handover } from '../models/Handover.js';
-import { Onboarding } from '../models/Work.js';
+import { Onboarding, Project } from '../models/Work.js';
 import { contactEmail } from './clients.js';
 import { day, notify } from './notify.js';
 import { pushNotification } from './push.js';
@@ -71,7 +71,8 @@ export async function deliveryChanged(d: { id: string; name: string; clerkUserId
   if (before === after || !NEEDS_CLIENT[after]) return;
   const to = await contactEmail(d.clerkUserId);
   const key = `action-${d.id}-${after}-${Date.now()}`;
-  const data = { project_name: d.name, item_name: d.name, action_label: NEEDS_CLIENT[after]!, action_note: d.note ?? '', project_url: portalLink(d.projectId ? `/projects/${String(d.projectId)}` : '/projects') };
+  const project = d.projectId ? await Project.findById(d.projectId).select('name').lean().catch(() => null) : null;
+  const data = { project_name: project?.name ?? d.name, item_name: d.name, action_label: NEEDS_CLIENT[after]!, action_note: d.note ?? '', project_url: portalLink(d.projectId ? `/projects/${String(d.projectId)}` : '/projects') };
   if (to) await notify({ to, recipientId: d.clerkUserId, template: 'action', dedupeKey: key, data });
   await emailTeam({ ownerId: d.clerkUserId, template: 'action', dedupeKey: key, data, projectId: d.projectId, strict: true, alreadySent: [to] });
 }

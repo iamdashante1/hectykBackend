@@ -1,14 +1,25 @@
 import { Schema, model } from 'mongoose';
 
+/** One message in a request's conversation. Staff are shown as "Hectyk"; who wrote it is in the audit log. */
+const replySchema = new Schema({
+  from: { type: String, enum: ['client', 'team'], required: true },
+  name: { type: String, maxlength: 200 }, // the client's name when they wrote it (an account can have several people)
+  message: { type: String, required: true, trim: true, maxlength: 5000 },
+  at: { type: Date, default: Date.now },
+});
+export const MAX_REPLIES = 200;
+
 const supportSchema = new Schema(
   {
     ref: { type: String, required: true, unique: true },
     clerkUserId: { type: String, required: true, index: true },
+    openedBy: String, // the person who sent it, when that isn't the account owner they're also told about replies
     email: { type: String, required: true }, // read from Clerk on the server, never taken from the request
     subject: { type: String, required: true, trim: true, maxlength: 200 },
     message: { type: String, required: true, trim: true, maxlength: 5000 },
     status: { type: String, enum: ['open', 'resolved'], default: 'open', index: true },
     resolvedAt: Date,
+    replies: { type: [replySchema], default: [] },
   },
   { timestamps: true },
 );
@@ -40,6 +51,7 @@ const meetingSchema = new Schema(
     startsAt: Date,
     durationMinutes: Number,
     timezone: String,
+    link: { type: String, maxlength: 500 }, // the video call (Google Meet, Zoom…), pasted by staff; https only
   },
   { timestamps: true },
 );

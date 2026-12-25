@@ -328,6 +328,8 @@ describe('preferences', () => {
     await request(app).put('/api/preferences').set(alice).send({ tourDone: true }).expect(200);
     expect((await request(app).get('/api/preferences').set(alice)).body.data).toMatchObject({ tourDone: true, theme: 'light' });
     expect((await request(app).put('/api/preferences').set(alice).send({ tourDone: 'yes' })).status).toBe(422);
+    await request(app).put('/api/preferences').set(alice).send({ cookiesSeen: true }).expect(200);
+    expect((await request(app).get('/api/preferences').set(alice)).body.data).toMatchObject({ cookiesSeen: true, tourDone: true });
   });
 
   it('saves notification-bell choices on their own, and the bell honours them', async () => {
@@ -567,11 +569,16 @@ describe('team roles, ownership and staff view', () => {
     const proj = (await request(app).post('/api/projects').set(staff).send({ clerkUserId: 'user_founder', name: 'Founder site' })).body.data;
     expect((await request(app).post('/api/team/transfer').set({ 'x-test-user': 'user_heir', 'x-test-owner': 'user_founder' }).send({ memberId: 'user_heir' })).status).toBe(403);
     expect((await request(app).post('/api/team/transfer').set(old).send({ memberId: 'user_outsider' })).status).toBe(404);
+    const { Retainer } = await import('../models/Retainer.js');
+    const { Quote } = await import('../models/Quote.js');
+    const care = await Retainer.create({ clientId: 'user_founder', clientName: 'F', clientEmail: 'f@example.com', title: 'Care', lines: [{ description: 'Care', quantity: 1, unitAmount: 1 }], dayOfMonth: 1 });
+    const offer = await Quote.create({ number: 'Q-HEIR', clientId: 'user_founder', tierId: 'starter', lines: [], oneTimeTotal: 0, monthlyTotal: 0, catalogVersion: 1, contact: { name: 'F', email: 'f@example.com' } });
     const r = await request(app).post('/api/team/transfer').set(old).send({ memberId: 'user_heir' });
     expect(r.status).toBe(200);
     const { Project, Onboarding } = await import('../models/Work.js');
     expect((await Project.findById(proj._id))!.clerkUserId).toBe('user_heir');
     expect(await Onboarding.exists({ clerkUserId: 'user_heir' })).toBeTruthy();
+    expect([(await Retainer.findById(care.id))!.clientId, (await Quote.findById(offer.id))!.clientId]).toEqual(['user_heir', 'user_heir']); // billing and proposals too
     expect(await Membership.exists({ memberId: 'user_heir' })).toBeNull();
     expect((await Membership.findOne({ memberId: 'user_founder' }))).toEqual(expect.objectContaining({ ownerId: 'user_heir', canBill: true }));
     expect((await Membership.findOne({ memberId: 'user_staffer' }))!.ownerId).toBe('user_heir');

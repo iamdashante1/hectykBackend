@@ -24,7 +24,9 @@ export const putByProjectId: RequestHandler = async (req, res, next) => {
     const project = await Project.findById(req.params.projectId).catch(() => null);
     if (!project) throw notFound('Project');
     const prior = await Handover.findOne({ projectId: project.id }).select('liveUrl').lean();
-    const doc = await Handover.findOneAndUpdate({ projectId: project.id }, { $set: { ...b, clerkUserId: project.clerkUserId } }, { upsert: true, returnDocument: 'after' });
+    const cleared = Object.entries(b).filter(([, v]) => v === null).map(([k]) => k);
+    const set = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== null && v !== undefined));
+    const doc = await Handover.findOneAndUpdate({ projectId: project.id }, { $set: { ...set, clerkUserId: project.clerkUserId }, ...(cleared.length ? { $unset: Object.fromEntries(cleared.map((k) => [k, 1])) } : {}) }, { upsert: true, returnDocument: 'after' });
     if (doc.liveUrl && !prior?.liveUrl) await handoverPublished(project, doc.liveUrl);
     await audit(req, 'handover.update', project.id, `Handover for ${project.name} updated`);
     res.json({ data: doc });

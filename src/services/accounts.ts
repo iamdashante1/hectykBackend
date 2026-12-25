@@ -37,20 +37,22 @@ export async function transferAccount(from: string, to: string, fromEmail: strin
   const { FileAsset } = await import('../models/FileAsset.js');
   const { Meeting, SupportRequest } = await import('../models/Desk.js');
   const { Quote } = await import('../models/Quote.js');
+  const { Approval } = await import('../models/Approval.js');
   const { Inquiry } = await import('../models/Inquiry.js');
   const { Task, ClientNote, Contract, Client } = await import('../models/Admin.js');
+  const { Retainer } = await import('../models/Retainer.js');
   const mongoose = (await import('mongoose')).default;
 
   const steps = async (session?: import('mongoose').ClientSession) => {
     const o = session ? { session } : {};
-    const owned = [Project, DeliveryItem, Handover, Invoice, FileAsset, Meeting, SupportRequest, Quote, Inquiry] as unknown as import('mongoose').Model<unknown>[];
+    const owned = [Project, DeliveryItem, Handover, Invoice, FileAsset, Meeting, SupportRequest, Quote, Inquiry, Approval] as unknown as import('mongoose').Model<unknown>[];
     for (const M of owned) await M.updateMany({ clerkUserId: from }, { $set: { clerkUserId: to } }, o);
     // One onboarding per account: the member's own unfinished one (from before they joined) gives way to the account's.
     if (await Onboarding.exists({ clerkUserId: from }).session(session ?? null)) {
       await Onboarding.deleteOne({ clerkUserId: to }, o);
       await Onboarding.updateOne({ clerkUserId: from }, { $set: { clerkUserId: to } }, o);
     }
-    for (const M of [Task, ClientNote, Contract] as unknown as import('mongoose').Model<unknown>[]) await M.updateMany({ clientId: from }, { $set: { clientId: to } }, o);
+    for (const M of [Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<unknown>[]) await M.updateMany({ clientId: from }, { $set: { clientId: to } }, o);
     await Client.updateMany({ linkedTo: from }, { $set: { linkedTo: to } }, o);
     // The team: the new owner stops being a member, everyone else follows the account, the old owner becomes a member.
     await Membership.deleteOne({ memberId: to }, o);

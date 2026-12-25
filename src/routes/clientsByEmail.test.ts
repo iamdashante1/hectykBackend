@@ -70,6 +70,7 @@ describe('a website finished before it was added', () => {
     for (const x of [{ website: { url: 'http://old.example' } }, { website: undefined }, { website: { url: 'https://o.example', launchedAt: '2099-01-01' } }, { status: 'onboarding' }]) expect((await site('local_1', x)).status).toBe(422);
     const { Handover } = await import('../models/Handover.js'); const fail = vi.spyOn(Handover, 'create').mockRejectedValueOnce(new Error('x') as never);
     expect((await site('local_1')).status).toBe(500); fail.mockRestore();
+    await expect.poll(() => alerts.map((a) => a.title)).toEqual(['The API had an error']); // staff hear of it just after the answer
     expect(await Project.countDocuments()).toBe(before);
   });
 });

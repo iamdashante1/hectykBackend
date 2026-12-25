@@ -136,7 +136,7 @@ describe('proposal builder', () => {
   it('refuses an expired proposal', async () => {
     const id = (await create({ validUntil: new Date(Date.now() + 86_400_000).toISOString() })).body.data._id;
     const path = pathOf((await send(id)).body.data.viewUrl);
-    await Quote.updateOne({ _id: id }, { $set: { 'versions.0.validUntil': new Date(Date.now() - 1000) } });
+    await Quote.updateOne({ _id: id }, { $set: { 'versions.0.validUntil': new Date(Date.now() - 2 * 86_400_000) } });
     expect((await request(app).get(path)).text).toContain('was valid until');
     expect((await accept(path)).status).toBe(409);
   });
@@ -189,5 +189,71 @@ describe('proposal builder', () => {
     const v2 = await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({ discount: 500 });
     expect(v2.body.data.versions[1].items).toEqual([{ id: 'page', qty: 1 }]);
     expect(v2.body.data.oneTimeTotal).toBe(31000);
+  });
+});
+
+describe('proposals that change course', () => {
+  const later = () => new Date(Date.now() + 5 * 86_400_000).toISOString();
+
+  it('is still open earlier on its last day', async () => {
+    const id = (await create({ validUntil: later() })).body.data._id;
+    const path = pathOf((await send(id)).body.data.viewUrl);
+    const { startOfDay } = await import('../lib/dates.js');
+    await Quote.updateOne({ _id: id }, { $set: { 'versions.0.validUntil': startOfDay(new Date()) } });
+    expect((await accept(path)).status).toBe(200);
+  });
+
+  it('a declined proposal can be revised and sent, and the old yes doesn’t count', async () => {
+    const id = (await create()).body.data._id;
+    await accept(pathOf((await send(id)).body.data.viewUrl));
+    await request(app).patch(`/api/quotes/${id}/status`).set(staff).send({ status: 'declined' }).expect(200);
+    await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({ discount: 1000 }).expect(201);
+    const s = await send(id);
+    expect(s.status).toBe(200);
+    expect(s.body.data.quote.acceptedVersion).toBeUndefined();
+    const page = await request(app).get(pathOf(s.body.data.viewUrl));
+    expect(page.text).toContain('version 2');
+    expect(page.text).toContain('Accept this proposal');
+  });
+
+  it('keeps the client’s Momentum module when staff edit the quote', async () => {
+    const made = await request(app).post('/api/quotes').send({ tierId: 'growth', growthModule: 'bookings', items: [{ id: 'booking', qty: 1 }], name: 'Bea', email: 'bea@example.com', consent: true });
+    expect(made.body.data.oneTimeTotal).toBe(55000);
+    const v = await request(app).patch(`/api/quotes/${made.body.data.id}/versions/1`).set(staff).send({ notes: 'Hello' });
+    expect(v.body.data.oneTimeTotal).toBe(55000);
+  });
+
+  it('refuses to send a proposal with nothing in it', async () => {
+    const q = await Quote.create({ number: 'Q-EMPTY', tierId: 'custom', lines: [], oneTimeTotal: 0, monthlyTotal: 0, catalogVersion: 1, contact: { name: 'Cy', email: 'cy@example.com' } });
+    expect((await send(q.id)).body.error.code).toBe('empty_proposal');
+  });
+});
+
+describe('converting safely', () => {
+  const accepted = async (extra: object = {}) => {
+    const id = (await create(extra)).body.data._id;
+    await accept(pathOf((await send(id)).body.data.viewUrl));
+    return id as string;
+  };
+  const convert = (id: string) => request(app).post(`/api/quotes/${id}/convert`).set(staff).send({ projectName: 'Site' });
+
+  it('leaves a proposal with nothing one-time to bill as accepted', async () => {
+    const id = await accepted({ discount: 53000 });
+    expect((await convert(id)).body.error.code).toBe('nothing_to_invoice');
+    expect((await Quote.findById(id))!.status).toBe('accepted');
+  });
+
+  it('takes everything back when a later step fails, and then works', async () => {
+    const id = await accepted();
+    const { Invoice } = await import('../models/Invoice.js');
+    const { DeliveryItem, Project } = await import('../models/Work.js');
+    const before = [await Invoice.countDocuments(), await Project.countDocuments()];
+    const broken = vi.spyOn(DeliveryItem, 'insertMany').mockRejectedValueOnce(new Error('database went away') as never);
+    expect((await convert(id)).status).toBe(500);
+    broken.mockRestore();
+    expect((await Quote.findById(id))!.status).toBe('accepted');
+    expect([await Invoice.countDocuments(), await Project.countDocuments()]).toEqual(before);
+    expect((await convert(id)).status).toBe(201);
+    expect((await convert(id)).status).toBe(409);
   });
 });

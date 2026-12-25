@@ -122,3 +122,13 @@ describe('managing admins', () => {
     expect((await request(app).delete('/api/staff/admins/user_ghost').set(owner)).status).toBe(404);
   });
 });
+
+describe('phones of people who leave the studio', () => {
+  it('stop getting team alerts, while everyone else’s stay', async () => {
+    const { DeviceToken } = await import('../models/Admin.js');
+    users.push({ id: 'user_gone', email: 'gone@hectyk.test', role: 'team' });
+    await DeviceToken.create(['user_gone', 'user_owner'].map((id) => ({ token: `ExponentPushToken[${id}-0000]`, platform: 'android' as const, clerkUserId: id, staff: true })));
+    await request(app).delete('/api/staff/admins/user_gone').set(owner).expect(204);
+    expect((await DeviceToken.find().lean()).map((d) => d.clerkUserId)).toEqual(['user_owner']);
+  });
+});

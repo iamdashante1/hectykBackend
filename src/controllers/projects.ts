@@ -17,6 +17,7 @@ import { logger } from '../lib/logger.js';
 import { SERVICE_DEFAULT, detailsSaveSchema, onboardingSaveSchema, submitProblems } from '../schemas/onboarding.js';
 import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../services/clientUpdates.js';
 import { milestones, preferencesSchema, projectCreateSchema, projectRequestSchema } from '../schemas/projects.js';
+import { tasksFollow } from '../services/milestoneTasks.js';
 import { claimProject, ensureCodes, tellStaffJoined } from '../services/projectClaims.js';
 import { ownerOnly } from './team.js';
 
@@ -122,6 +123,7 @@ export const patchById: RequestHandler = async (req, res, next) => {
     if (b.status) p.status = b.status;
     if (b.milestones) p.set('milestones', b.milestones);
     await p.save();
+    if (b.milestones) await tasksFollow(p.id, beforeMilestones.map((m) => m.title), b.milestones.map((m) => m.title));
     if (b.status) await projectStatusChanged(p, before, b.status);
     if (b.milestones && !SILENT_STATUSES.has(p.status)) await milestonesCompleted(p, beforeMilestones);
     await audit(req, 'project.update', p.id, b.status && b.status !== before ? `${p.name} moved to ${b.status}` : `${p.name} milestones updated`);

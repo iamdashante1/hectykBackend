@@ -1,3 +1,4 @@
+import { startOfDay } from '../lib/dates.js';
 import { portalLink } from '../lib/links.js';
 import { Invoice } from '../models/Invoice.js';
 import { day, money, notify } from '../services/notify.js';
@@ -16,10 +17,10 @@ export const invoiceReminders: Job = {
   flag: 'invoice-reminders',
   everyMs: 60 * 60_000,
   async run(now) {
-    const t = now.getTime();
+    const t = now.getTime(), today = startOfDay(now);
     const [soon, late] = await Promise.all([
-      Invoice.find({ status: 'issued', dueDate: { $gt: now, $lte: new Date(t + 3 * DAY) }, issuedAt: { $lte: new Date(t - DAY) } }).limit(500),
-      Invoice.find({ status: 'issued', dueDate: { $lte: new Date(t - DAY), $gte: new Date(t - 60 * DAY) } }).limit(500),
+      Invoice.find({ status: 'issued', dueDate: { $gte: today, $lte: new Date(t + 3 * DAY) }, issuedAt: { $lte: new Date(t - DAY) } }).limit(500),
+      Invoice.find({ status: 'issued', dueDate: { $lt: today, $gte: new Date(t - 60 * DAY) } }).limit(500),
     ]);
     let sent = 0;
     for (const inv of soon) {
