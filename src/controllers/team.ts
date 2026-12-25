@@ -7,7 +7,7 @@ import { INVITE_DAYS, Invitation, MAX_SEATS, Membership, RESEND_GAP_MS, TeamEven
 import { Meeting, SupportRequest } from '../models/Desk.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 import { Invoice } from '../models/Invoice.js';
-import { describeUsers, getUserEmail, isOnboarded, searchUsers } from '../services/identity.js';
+import { describeUsers, getUserEmail, hasPassword, isOnboarded, passwordMatches, searchUsers } from '../services/identity.js';
 import { describeLocalClients, searchLocalClients } from '../services/clients.js';
 import { Onboarding } from '../models/Work.js';
 import { portalLink } from '../lib/links.js';
@@ -15,6 +15,9 @@ import { day, notify } from '../services/notify.js';
 import { pushNotification } from '../services/push.js';
 import { audit } from '../lib/audit.js';
 import { requiredVariables } from '../email/templates.js';
+import { Testimonial } from '../models/Testimonial.js';
+import { Closure } from '../models/Closure.js';
+import * as closure from '../services/closure.js';
 import { transferAccount } from '../services/accounts.js';
 import { canSeeInvoices } from '../middleware/auth.js';
 import { teamEvent } from '../services/teamEvents.js';
@@ -60,6 +63,7 @@ const longDay = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', mon
 export const getMe: RequestHandler = async (req, res, next) => {
   try {
     const p = req.principal!;
+    if (p.closesAt) return void res.json({ data: { userId: p.clerkUserId, role: p.role, orgRole: p.orgRole, ownerId: ownerOf(req), closesAt: p.closesAt } });
     let invitation: Record<string, unknown> | undefined, matched = false;
     if (p.role === 'client' && p.orgRole === 'owner') {
       const email = await getUserEmail(p.clerkUserId);
@@ -97,6 +101,38 @@ export const getMe: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
+/** Before asking to delete: what is in the way, the date it would close, and how they confirm it's them. */
+export const getClosure: RequestHandler = async (req, res, next) => {
+  try {
+    clientOnly(req);
+    const id = req.principal!.clerkUserId;
+    const [open, password] = await Promise.all([closure.blockers(id), hasPassword(id)]);
+    res.json({ data: { blockers: open, password, closesAt: req.principal!.closesAt ?? new Date(Date.now() + closure.KEEP_DAYS * 864e5) } });
+  } catch (e) { next(e); }
+};
+
+export const postClosure: RequestHandler = async (req, res, next) => {
+  try {
+    clientOnly(req);
+    const b = z.object({ password: z.string().min(1).max(200).optional(), confirm: z.string().max(20).optional() }).strict().parse(req.body);
+    const id = req.principal!.clerkUserId;
+    if (await hasPassword(id)) {
+      if (!b.password || !(await passwordMatches(id, b.password))) throw new HttpError(422, 'wrong_password', 'That password isn’t right');
+    } else if (b.confirm?.trim().toUpperCase() !== 'DELETE') throw new HttpError(422, 'not_confirmed', 'Type DELETE to confirm');
+    const c = await closure.schedule(id);
+    res.status(201).json({ data: { closesAt: c.closesAt } });
+  } catch (e) { next(e); }
+};
+
+/** "Keep my account". Fine to press twice. */
+export const deleteClosure: RequestHandler = async (req, res, next) => {
+  try {
+    clientOnly(req);
+    await closure.cancel(req.principal!.clerkUserId);
+    res.status(204).end();
+  } catch (e) { next(e); }
+};
+
 /** The invitation addressed to the caller (by their account email), or 404: an id alone never lets anyone join. */
 async function myInvitation(req: Request) {
   clientOnly(req);
@@ -118,6 +154,7 @@ export const postInviteAccept: RequestHandler = async (req, res, next) => {
       await Invitation.updateOne({ _id: invite._id }, { $set: { status: 'blocked' } });
       throw new HttpError(409, 'has_own_work', 'You already have your own projects or invoices with Hectyk, so this account can’t join a team.');
     }
+    if (await Closure.exists({ clerkUserId: invite.ownerId })) throw new HttpError(410, 'expired', 'This account is closing, so nobody can join it.');
     try {
       await Membership.create({ ownerId: invite.ownerId, memberId: me, email });
     } catch (e) {
@@ -347,6 +384,7 @@ export const postTeamTransfer: RequestHandler = async (req, res, next) => {
     const from = req.principal!.clerkUserId;
     const m = await Membership.findOne({ memberId, ownerId: from });
     if (!m) throw new HttpError(404, 'not_found', 'Team member not found');
+    if (await Closure.exists({ clerkUserId: memberId })) throw new HttpError(409, 'closing', 'They are deleting their own login, so the account can’t be moved to them.');
     if (await hasOwnWork(memberId)) throw new HttpError(409, 'has_own_work', 'They have their own projects or invoices, so the account can’t be moved to them.');
     const fromEmail = (await getUserEmail(from)) ?? '';
     if (!fromEmail) throw new HttpError(503, 'unavailable', 'We couldn’t look up your account just now. Try again in a minute.');
@@ -437,12 +475,13 @@ export const postStaffPeople: RequestHandler = async (req, res, next) => {
 export const getStaffQueues: RequestHandler = async (_req, res, next) => {
   try {
     const open: Record<string, unknown> = { $in: ['awaiting_info', 'scheduled', 'in_progress', 'awaiting_approval', 'blocked'] };
-    const [meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts] = await Promise.all([
+    const [meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts, testimonials] = await Promise.all([
       Meeting.countDocuments({ status: 'requested' }), SupportRequest.countDocuments({ status: 'open' }),
       Invoice.countDocuments({ status: 'draft' }), Invoice.countDocuments({ status: 'issued' }),
       DeliveryItem.countDocuments({ status: open as never }), Project.countDocuments({ status: { $in: ['onboarding', 'design', 'build', 'review'] } }),
       Invoice.countDocuments({ status: 'draft', retainerId: { $type: 'string' } }), // monthly drafts waiting to be issued
+      Testimonial.countDocuments({ status: 'pending' }),
     ]);
-    res.json({ data: { meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts } });
+    res.json({ data: { meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts, testimonials } });
   } catch (e) { next(e); }
 };

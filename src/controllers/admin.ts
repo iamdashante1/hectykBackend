@@ -8,6 +8,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { env } from '../config/env.js';
 import { isLocalClient, LOCAL_PREFIX } from '../lib/links.js';
 import { clerkConfigured } from '../middleware/auth.js';
+import { Closure } from '../models/Closure.js';
 import { AuditEvent, Client, ClientNote, Contract, CONTRACT_STATUSES, DeviceToken, Expense, Task } from '../models/Admin.js';
 import { cloudinaryConfigured } from '../services/cloudinary.js';
 import { toSummary } from '../services/clients.js';
@@ -147,9 +148,10 @@ export const getClientsById: RequestHandler = async (req, res, next) => {
     }
     const found = (await describeUsers([id]))[id];
     if (!found) throw notFound('Client');
+    const closing = await Closure.findOne({ clerkUserId: id }).select('state closesAt').lean();
     // What we wrote down before they had an account still counts, until they fill in their own.
     const before = await Client.findOne({ linkedTo: id }).select('phone company notes').lean();
-    res.json({ data: { ...Object.fromEntries((['phone', 'company', 'notes'] as const).filter((k) => before?.[k]).map((k) => [k, before![k]])), ...found } });
+    res.json({ data: { ...Object.fromEntries((['phone', 'company', 'notes'] as const).filter((k) => before?.[k]).map((k) => [k, before![k]])), ...found, ...(closing ? { closure: { state: closing.state, closesAt: closing.closesAt } } : {}) } });
   } catch (e) { next(e); }
 };
 

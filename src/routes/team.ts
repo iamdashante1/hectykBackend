@@ -1,12 +1,23 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/team.js';
 import { getStaffOnboarding } from '../controllers/projects.js';
 import { whenOn } from '../services/flags.js';
 
+// Per person: a password can't be found by guessing.
+const closureLimit = rateLimit({
+  windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.principal!.clerkUserId,
+  message: { error: { code: 'rate_limited', message: 'Too many tries. Wait 15 minutes and try again.' } },
+});
+
 export const meRouter = Router();
 meRouter.use(requireAuth);
 meRouter.get('/', c.getMe);
+// Delete my account: 30 days to change your mind (services/closure.ts). The only routes a closing account can still use.
+meRouter.get('/closure', c.getClosure);
+meRouter.post('/closure', closureLimit, c.postClosure);
+meRouter.delete('/closure', c.deleteClosure);
 
 export const teamRouter = Router();
 teamRouter.use(requireAuth);

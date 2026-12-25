@@ -40,6 +40,7 @@ export async function transferAccount(from: string, to: string, fromEmail: strin
   const { Approval } = await import('../models/Approval.js');
   const { Inquiry } = await import('../models/Inquiry.js');
   const { Task, ClientNote, Contract, Client } = await import('../models/Admin.js');
+  const { Testimonial } = await import('../models/Testimonial.js');
   const { Retainer } = await import('../models/Retainer.js');
   const mongoose = (await import('mongoose')).default;
 
@@ -51,6 +52,11 @@ export async function transferAccount(from: string, to: string, fromEmail: strin
     if (await Onboarding.exists({ clerkUserId: from }).session(session ?? null)) {
       await Onboarding.deleteOne({ clerkUserId: to }, o);
       await Onboarding.updateOne({ clerkUserId: from }, { $set: { clerkUserId: to } }, o);
+    }
+    // One review per account, the same way.
+    if (await Testimonial.exists({ clerkUserId: from }).session(session ?? null)) {
+      await Testimonial.deleteOne({ clerkUserId: to }, o);
+      await Testimonial.updateOne({ clerkUserId: from }, { $set: { clerkUserId: to } }, o);
     }
     for (const M of [Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<unknown>[]) await M.updateMany({ clientId: from }, { $set: { clientId: to } }, o);
     await Client.updateMany({ linkedTo: from }, { $set: { linkedTo: to } }, o);

@@ -1,7 +1,8 @@
 import { clerkClient, clerkMiddleware, getAuth } from '@clerk/express';
 import type { RequestHandler } from 'express';
 import { env } from '../config/env.js';
-import { forbidden, unauthorized } from '../lib/errors.js';
+import { forbidden, HttpError, unauthorized } from '../lib/errors.js';
+import { Closure } from '../models/Closure.js';
 import { Membership } from '../models/Team.js';
 
 export type Role = 'client' | 'team' | 'admin';
@@ -18,6 +19,8 @@ export interface Principal {
   teamAdmin?: boolean;
   /** Set only for a member limited to some projects: the projects they may see. Absent means every project. */
   projectIds?: string[];
+  /** Set while the person has asked to delete their account and can still keep it. */
+  closesAt?: Date;
 }
 declare module 'express-serve-static-core' {
   interface Request { principal?: Principal }
@@ -70,6 +73,16 @@ async function resolvePrincipal(req: Parameters<RequestHandler>[0]): Promise<Pri
 }
 
 /**
+ * The lock on an account its owner asked to delete (services/closure.ts). It goes by the date, not by whether the job has run or
+ * Clerk has caught up. Until then only /api/me answers: it says when the account closes, and is where they keep it.
+ */
+async function closing(p: Principal): Promise<{ closed: boolean; closesAt: Date } | null> {
+  if (p.role !== 'client') return null;
+  const c = await Closure.findOne({ clerkUserId: p.clerkUserId }).select('state closesAt').lean();
+  return c && { closed: c.state !== 'scheduled' || c.closesAt.getTime() <= Date.now(), closesAt: c.closesAt };
+}
+
+/**
  * Resolves the principal from the verified session. Role comes ONLY from Clerk (publicMetadata.role, set server-side),
  * via the signed session claim or a server-side lookup, never from client input. Default is least-privilege 'client'.
  */
@@ -78,6 +91,10 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
   try {
     const p = await resolvePrincipal(req);
     if (!p) return next(unauthorized());
+    const c = await closing(p);
+    if (c?.closed) return next(new HttpError(403, 'account_closed', 'This account has been closed'));
+    if (c && req.baseUrl !== '/api/me') return next(new HttpError(403, 'account_closing', 'This account is about to close. Open your portal to keep it.'));
+    if (c) p.closesAt = c.closesAt;
     if (p.role === 'client') {
       const m = await Membership.findOne({ memberId: p.clerkUserId }).lean();
       if (m) {
@@ -96,7 +113,12 @@ export const ownerOrStaff: RequestHandler = (req, _res, next) => (canSeeInvoices
 
 /** For public endpoints that behave a little differently for signed-in people (e.g. a quote is linked to the account). */
 export const optionalAuth: RequestHandler = async (req, _res, next) => {
-  if (clerkConfigured) { try { req.principal = (await resolvePrincipal(req)) ?? undefined; } catch { /* unauthenticated */ } }
+  if (clerkConfigured) {
+    try {
+      const p = await resolvePrincipal(req);
+      if (p && !(await closing(p))) req.principal = p; // a closing account is treated like any visitor
+    } catch { /* unauthenticated */ }
+  }
   next();
 };
 

@@ -1,5 +1,6 @@
 import type { Request, RequestHandler } from 'express';
 import { clerkClient } from '@clerk/express';
+import { Closure } from '../models/Closure.js';
 import { isStaff } from '../lib/access.js';
 import { HttpError } from '../lib/errors.js';
 import { isLocalClient } from '../lib/links.js';
@@ -60,6 +61,7 @@ export const stopStaffAlerts = (id: string) => DeviceToken.deleteMany({ clerkUse
 /** An account became admin or team: takes it out of client teams, invitations and the newsletter. Safe to run again. */
 export async function stopBeingClient(id: string, email?: string) {
   await Promise.all([
+    Closure.deleteOne({ clerkUserId: id, state: 'scheduled' }), // a staff login isn't deleted by what they asked for as a client
     Membership.deleteMany({ memberId: id }), Invitation.deleteMany({ $or: [{ ownerId: id }, ...(email ? [{ email: email.toLowerCase() }] : [])] }),
     Subscriber.deleteMany({ $or: [{ clerkUserId: id }, ...(email ? [{ email: email.toLowerCase() }] : [])] }),
   ]);

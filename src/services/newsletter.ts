@@ -4,6 +4,7 @@ import { Resend } from 'resend';
 import { env } from '../config/env.js';
 import { renderEmail } from '../email/templates.js';
 import { apiUrl } from '../lib/tokens.js';
+import { Closure } from '../models/Closure.js';
 import { Notification } from '../models/Desk.js';
 import { NEWSLETTER_HOSTS, NewsletterIssue, Subscriber } from '../models/Subscriber.js';
 import { Preference } from '../models/Work.js';
@@ -149,7 +150,9 @@ export const audienceSizes = async () => {
 export async function deliverIssue(issueId: string) {
   const issue = await NewsletterIssue.findOne({ _id: issueId, status: 'sending' });
   if (!issue) return;
-  const content = contentOf(issue), view = viewUrl(issueId), filter = audienceFilter(issue.audience);
+  const content = contentOf(issue), view = viewUrl(issueId);
+  const leaving = await Closure.distinct('clerkUserId'); // people deleting their account
+  const filter = { ...audienceFilter(issue.audience), ...(leaving.length ? { $nor: [{ clerkUserId: { $in: leaving } }] } : {}) };
   let { accepted, failed } = issue, cursor = issue.cursor ?? undefined;
   try {
     if (!cursor) await NewsletterIssue.updateOne({ _id: issueId }, { recipients: await Subscriber.countDocuments(filter) });

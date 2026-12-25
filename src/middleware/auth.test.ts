@@ -8,6 +8,8 @@ vi.mock('@clerk/express', () => ({
   getAuth: () => session,
   clerkClient: { users: { getUser: (id: string) => getUser(id) } },
 }));
+let closure: { state: string; closesAt: Date } | null = null;
+vi.mock('../models/Closure.js', () => ({ Closure: { findOne: () => ({ select: () => ({ lean: async () => closure }) }) } }));
 vi.mock('../models/Team.js', () => ({ Membership: { findOne: () => ({ lean: async () => null }) } }));
 
 let auth: typeof import('./auth.js');
@@ -16,10 +18,10 @@ beforeAll(async () => {
   vi.resetModules();
   auth = await import('./auth.js');
 });
-afterEach(() => { getUser.mockReset(); session.sessionClaims = null; session.userId = 'user_a'; });
+afterEach(() => { getUser.mockReset(); session.sessionClaims = null; session.userId = 'user_a'; closure = null; });
 
-async function principal() {
-  const req: any = {};
+async function principal(baseUrl = '/api/projects') {
+  const req: any = { baseUrl };
   let err: unknown;
   await auth.requireAuth(req, {} as never, (e?: unknown) => { err = e; });
   return { p: req.principal, err };
@@ -60,5 +62,30 @@ describe('role resolution', () => {
   it('is unauthorised without a session', async () => {
     session.userId = null;
     expect((await principal()).err).toMatchObject({ status: 401 });
+  });
+});
+
+describe('an account being deleted', () => {
+  const client = () => { session.sessionClaims = { metadata: {} }; };
+  const inDays = (n: number) => new Date(Date.now() + n * 864e5);
+
+  it('answers only /api/me until the date, with the date', async () => {
+    client(); closure = { state: 'scheduled', closesAt: inDays(1) };
+    expect((await principal('/api/me')).p.closesAt).toEqual(closure.closesAt);
+    for (const url of ['/api/projects', '/api/invoices', '/api/files', '/api/me/x', '']) expect((await principal(url)).err).toMatchObject({ status: 403, code: 'account_closing' });
+  });
+
+  it('refuses everything from the date on, even if the job has not run yet', async () => {
+    client(); closure = { state: 'scheduled', closesAt: inDays(-0.001) };
+    for (const url of ['/api/me', '/api/projects']) expect((await principal(url)).err).toMatchObject({ status: 403, code: 'account_closed' });
+    closure = { state: 'cleared', closesAt: inDays(5) };
+    expect((await principal('/api/me')).err).toMatchObject({ code: 'account_closed' });
+  });
+
+  it('treats them as a visitor where signing in is optional', async () => {
+    client(); closure = { state: 'scheduled', closesAt: inDays(1) };
+    const req: any = {};
+    await auth.optionalAuth(req, {} as never, () => {});
+    expect(req.principal).toBeUndefined();
   });
 });

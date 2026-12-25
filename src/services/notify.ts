@@ -1,4 +1,5 @@
 import { HttpError } from '../lib/errors.js';
+import { Closure } from '../models/Closure.js';
 import { EmailLog, NEVER_AGAIN } from '../models/EmailLog.js';
 import { Preference } from '../models/Work.js';
 import type { Sender } from '../schemas/projectEmails.js';
@@ -18,10 +19,11 @@ export const OPTIONAL_TEMPLATES: Record<string, EmailCategory> = {
   'due-soon': 'invoices', overdue: 'invoices',
 };
 
-/** True when the person turned this kind of email off. Unknown person or no saved choice => they get it (the default is on). */
+/** True when the person turned this kind of email off, or is deleting their account. Unknown person or no saved choice => they get it (the default is on). */
 export async function optedOut(recipientId: string | undefined, template: string): Promise<boolean> {
   const category = OPTIONAL_TEMPLATES[template];
   if (!recipientId || !category) return false;
+  if (await Closure.exists({ clerkUserId: recipientId })) return true; // they are deleting their account
   const p = await Preference.findOne({ clerkUserId: recipientId }).select('emails').lean();
   return p?.emails?.[category] === false;
 }

@@ -8,6 +8,7 @@ import * as emails from '../controllers/emails.js';
 import { postDirectEmail } from '../controllers/projectEmails.js';
 import * as flags from '../controllers/flags.js';
 import * as newsletter from '../controllers/newsletter.js';
+import * as testimonials from '../controllers/testimonials.js';
 import * as retainers from '../controllers/retainers.js';
 import { notForStaff } from '../services/staffAccounts.js';
 
@@ -20,6 +21,8 @@ adminRouter.get('/inquiries/:id', c.getInquiriesById);
 adminRouter.patch('/inquiries/:id', c.patchInquiriesById);
 adminRouter.post('/inquiries/:id/notes', c.postInquiriesByIdNotes);
 adminRouter.post('/inquiries/:id/convert', c.postInquiriesByIdConvert);
+adminRouter.get('/testimonials', testimonials.getForStaff);
+adminRouter.patch('/testimonials/:id', testimonials.patchForStaff); // publish a client's review on the website, or not
 adminRouter.get('/config', c.getConfig);
 adminRouter.post('/clients', notForStaff, c.postClients);
 adminRouter.get('/clients/:id', c.getClientsById);

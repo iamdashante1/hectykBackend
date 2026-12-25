@@ -1,6 +1,8 @@
 import { clerkClient } from '@clerk/express';
 import { env } from '../config/env.js';
+import { HttpError } from '../lib/errors.js';
 import { clerkConfigured } from '../middleware/auth.js';
+import { Closure } from '../models/Closure.js';
 
 /**
  * The address we email a signed-in client. It comes from Clerk, not from the request, so nobody can make us send
@@ -44,7 +46,11 @@ export async function describeUsers(ids: string[]): Promise<Record<string, UserS
   if (!clerkConfigured || unique.length === 0) return {};
   try {
     const { data } = await clerkClient.users.getUserList({ userId: unique, limit: 100 });
-    return Object.fromEntries(data.map((u) => [u.id, summarise(u)]));
+    const found = Object.fromEntries(data.map((u) => [u.id, summarise(u)]));
+    // Someone who deleted their account: the login is gone, the name on what we keep isn't.
+    const gone = unique.filter((id) => !found[id]);
+    if (gone.length) for (const c of await Closure.find({ clerkUserId: { $in: gone } }).select('clerkUserId name').lean()) found[c.clerkUserId] = { id: c.clerkUserId, name: c.name, email: '' };
+    return found;
   } catch { return {}; }
 }
 
@@ -137,4 +143,29 @@ export async function inviteStaff(email: string, role: StaffRole): Promise<strin
 
 export async function revokeStaffInvitation(invitationId: string): Promise<void> {
   await clerkClient.invitations.revokeInvitation(invitationId);
+}
+
+// ---------- deleting an account (services/closure.ts) ----------
+const statusOf = (e: unknown) => (e as { status?: number } | null)?.status;
+const unavailable = () => new HttpError(503, 'unavailable', 'We couldn’t reach our sign-in service. Try again in a minute.');
+
+export async function hasPassword(clerkUserId: string): Promise<boolean> {
+  try { return (await clerkClient.users.getUser(clerkUserId)).passwordEnabled; } catch { throw unavailable(); }
+}
+
+/** Whether this is their password. Clerk checks it; it is never stored or logged here. */
+export async function passwordMatches(clerkUserId: string, password: string): Promise<boolean> {
+  try { await clerkClient.users.verifyPassword({ userId: clerkUserId, password }); return true; }
+  catch (e) {
+    if ([400, 422].includes(statusOf(e) ?? 0)) return false;
+    throw unavailable();
+  }
+}
+
+/** Ends their sessions and refuses the login from now on. Already deleted counts as done; anything else throws, so it is retried. */
+export async function lockLogin(clerkUserId: string) {
+  try { await clerkClient.users.banUser(clerkUserId); } catch (e) { if (statusOf(e) !== 404) throw e; }
+}
+export async function deleteLogin(clerkUserId: string) {
+  try { await clerkClient.users.deleteUser(clerkUserId); } catch (e) { if (statusOf(e) !== 404) throw e; }
 }

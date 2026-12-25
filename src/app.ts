@@ -19,6 +19,7 @@ import { meRouter, staffRouter, teamRouter } from './routes/team.js';
 import { handoverRouter } from './routes/handover.js';
 import { deliveryRouter, onboardingRouter, preferencesRouter, projectsRouter } from './routes/projects.js';
 import { catalogRouter, quotesRouter } from './routes/quotes.js';
+import { testimonialsRouter } from './routes/testimonials.js';
 import { publicRouter } from './routes/public.js';
 import { webhooksRouter } from './routes/webhooks.js';
 import { cloudinaryConfigured } from './services/cloudinary.js';
@@ -56,6 +57,7 @@ export function createApp() {
   app.use('/api/onboarding', onboardingRouter);
   app.use('/api/preferences', preferencesRouter);
   app.use('/api/approvals', approvalsRouter);
+  app.use('/api/testimonials', testimonialsRouter);
   app.use('/api/support', supportRouter);
   app.use('/api/notifications', notificationsRouter);
   app.use('/api/meetings', meetingsRouter);
