@@ -1,4 +1,5 @@
 import { AuditEvent, Client, DeviceToken } from '../models/Admin.js';
+import { Agreement } from '../models/Agreement.js';
 import { Notification } from '../models/Desk.js';
 import { Invitation, Membership } from '../models/Team.js';
 import { Closure } from '../models/Closure.js';
@@ -32,6 +33,7 @@ export async function forgetUser(clerkUserId: string) {
     OfferHold.deleteMany({ clerkUserId, usedAt: { $exists: false } }),
     OfferHold.updateMany({ clerkUserId }, { $unset: { email: 1 } }),
     Testimonial.deleteMany({ clerkUserId }),
+    Agreement.updateMany({ clerkUserId }, { $unset: { ip: 1, userAgent: 1 } }), // which version, and when, stays as the record
     // They had asked to delete it as well: nothing is left to lock or clear.
     Closure.updateOne({ clerkUserId, state: { $ne: 'cleared' } }, { $set: { state: 'cleared', clearedAt: new Date() } }),
   ]);

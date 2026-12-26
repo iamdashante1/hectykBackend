@@ -42,7 +42,7 @@ const quoteSchema = new Schema(
     versions: { type: [versionSchema], default: [] },
     currentVersion: Number,
     acceptedVersion: Number,
-    acceptance: { name: String, ip: String, userAgent: String, at: Date },
+    acceptance: { name: String, ip: String, userAgent: String, at: Date, termsVersion: String }, // termsVersion: missing on ones accepted before the page named the Terms
     viewTokenHash: { type: String, index: { unique: true, sparse: true } },
     viewTokenExpiresAt: Date,
     number: { type: String, required: true, unique: true },

@@ -53,5 +53,5 @@ export const versionSchema = z.object({
   validUntil: z.coerce.date().nullable().optional(),
   title: z.string().trim().min(1).max(200).optional(),
 });
-/** The public accept form (urlencoded). */
-export const acceptFormSchema = z.object({ typedName: z.string().trim().min(2).max(120), agree: z.literal('yes') });
+/** The public accept form (urlencoded). `terms`: the version of the Terms the page named. */
+export const acceptFormSchema = z.object({ typedName: z.string().trim().min(2).max(120), agree: z.literal('yes'), terms: z.string().max(20).optional() });

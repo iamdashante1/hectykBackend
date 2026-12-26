@@ -108,6 +108,16 @@ export async function listStaff(): Promise<StaffMember[]> {
   return out;
 }
 
+/** Every client account with an address, for the rare email that goes to all of them. Throws when Clerk can't be reached. */
+export async function listClients(): Promise<(UserSummary & { createdAt?: number })[]> {
+  const out: (UserSummary & { createdAt?: number })[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data } = await clerkClient.users.getUserList({ limit: 500, offset, orderBy: '+created_at' });
+    for (const u of data) { const s = summarise(u); if (!staffRoleOf(u.publicMetadata) && s.email) out.push({ ...s, createdAt: u.createdAt }); }
+    if (data.length < 500) return out;
+  }
+}
+
 /** The account with this email, if there is one. */
 export async function findUserByEmail(email: string): Promise<{ id: string; role: StaffRole | null; summary: UserSummary } | null> {
   const { data } = await clerkClient.users.getUserList({ emailAddress: [email], limit: 1 });

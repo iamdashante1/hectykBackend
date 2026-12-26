@@ -11,6 +11,7 @@ import { apiUrl, hashToken, linkTokenShape, newLinkToken, pathSignatureValid, si
 import { formatRef, nextSeq } from '../models/Counter.js';
 import { Quote, type QuoteDoc } from '../models/Quote.js';
 import { bannedLink, refuseIfBanned } from '../services/bans.js';
+import { LEGAL } from '../services/legal.js';
 import { day, notify } from '../services/notify.js';
 import { notifyStaff, pushNotification } from '../services/push.js';
 import { proposalAccepted } from '../services/projectEmails.js';
@@ -26,6 +27,7 @@ const LINK_DAYS = 90;
 /** Terms, section 5: valid for 30 days unless the proposal says otherwise. */
 const VALID_DAYS = 30;
 const inThirtyDays = () => new Date(Date.now() + VALID_DAYS * 86_400_000);
+const TERMS = { text: 'Terms & Conditions', href: `${env.APP_URL.replace(/\/$/, '')}/legal/terms` };
 const home = { href: env.APP_URL, label: 'Go to hectyk.com' };
 const nParam = (req: Request) => { const r = z.coerce.number().int().min(1).max(1000).safeParse(req.params.n); if (!r.success) throw notFound('Version'); return r.data; };
 
@@ -237,7 +239,8 @@ export const getProposalPage: RequestHandler = async (req, res, next) => {
         action: req.originalUrl, label: 'Accept this proposal',
         fields: [
           { name: 'typedName', label: 'Your full name', type: 'text', required: true, maxLength: 120, autocomplete: 'name' },
-          { name: 'agree', label: 'I accept this proposal, including its prices. I understand an invoice follows and payment is by bank transfer.', type: 'checkbox', required: true },
+          { name: 'agree', label: `I accept this proposal, including its prices, and the ${TERMS.text} (version ${LEGAL.version}). I understand an invoice follows and payment is by bank transfer.`, link: TERMS, type: 'checkbox', required: true },
+          { name: 'terms', type: 'hidden', value: LEGAL.version },
         ],
       },
     });
@@ -256,7 +259,9 @@ export const postProposalAccept: RequestHandler = async (req, res, next) => {
     const b = acceptFormSchema.safeParse(req.body ?? {});
     if (!b.success) return sendPage(res, 422, { title: 'Almost there', body: 'Type your full name and tick the box to accept. Use your browser’s Back button to try again.', tone: 'warn' });
 
-    const acceptance = { name: b.data.typedName, ip: req.ip ?? '', userAgent: String(req.get('user-agent') ?? '').slice(0, 300), at: new Date() };
+    // What we record has to be what they were shown: the Terms may have changed since they opened the page.
+    if (b.data.terms !== LEGAL.version) return sendPage(res, 409, { title: 'Our Terms have changed', body: 'We updated them after you opened this page. Open the proposal again to see the new version, then accept it.', tone: 'warn', link: { href: req.originalUrl, label: 'Open the proposal' } });
+    const acceptance = { termsVersion: LEGAL.version, name: b.data.typedName, ip: req.ip ?? '', userAgent: String(req.get('user-agent') ?? '').slice(0, 300), at: new Date() };
     if (!(await useHold(v.offer?.holdId, q.id))) return sendPage(res, 409, { title: 'This price isn’t available any more', body: `The ${v.offer?.name ?? 'promo'} was already used on another proposal. Reply to our email and we’ll send you a new one.`, tone: 'warn', link: home });
     // Atomic: only a still-proposed quote with this link can be accepted, so a double submit records once.
     const done = await Quote.findOneAndUpdate(
@@ -272,7 +277,7 @@ export const postProposalAccept: RequestHandler = async (req, res, next) => {
     // The accepted version becomes the current one (a later unsent draft stays on record, unsent).
     mirror(done, v);
     await done.save();
-    await audit(req, 'quote.accept', done.id, `${done.number} version ${v.n} accepted online by ${b.data.typedName}`, `client:${done.contact?.email ?? 'unknown'}`);
+    await audit(req, 'quote.accept', done.id, `${done.number} version ${v.n} accepted online by ${b.data.typedName}, with Terms version ${LEGAL.version}`, `client:${done.contact?.email ?? 'unknown'}`);
     await notifyStaff({ title: `Proposal ${done.number} accepted`, body: `${b.data.typedName} accepted version ${v.n} (${jmd(v.oneTimeTotal)}).`, url: `/(app)/proposal/${done.id}` });
     await proposalAccepted(done);
     sendPage(res, 200, { title: 'Accepted. Thank you.', body: `You accepted ${proposalTitle(done)} as ${b.data.typedName}. We’ll send the first invoice and next steps shortly.`, link: home });

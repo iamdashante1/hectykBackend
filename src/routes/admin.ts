@@ -10,6 +10,7 @@ import * as flags from '../controllers/flags.js';
 import * as newsletter from '../controllers/newsletter.js';
 import * as testimonials from '../controllers/testimonials.js';
 import * as bans from '../controllers/bans.js';
+import * as legal from '../controllers/legal.js';
 import * as offers from '../controllers/offers.js';
 import * as retainers from '../controllers/retainers.js';
 import { notForStaff } from '../services/staffAccounts.js';
@@ -84,6 +85,9 @@ adminRouter.post('/offers/:id/end', requireRole('admin'), offers.endOffer);
 // Server flags (services/flags.ts): team members can see them, admins switch them.
 adminRouter.get('/flags', flags.getFlags);
 adminRouter.patch('/flags/:key', requireRole('admin'), flags.patchFlag);
+// Changes to the Terms and Privacy Policy (services/legal.ts): admins only.
+adminRouter.get('/legal', requireRole('admin'), legal.getStaffLegal);
+adminRouter.post('/legal/:version/approve', requireRole('admin'), legal.postApprove);
 // Who has studio access (admin or team). Admins only: team members can't grant themselves more.
 adminRouter.get('/admins', requireRole('admin'), staff.getStaff);
 adminRouter.post('/admins', requireRole('admin'), staff.postStaff);

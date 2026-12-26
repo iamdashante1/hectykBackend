@@ -1,3 +1,4 @@
+import legalJson from '../catalog/legal.json' with { type: 'json' };
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -50,7 +51,7 @@ const base = {
 const create = (extra: object = {}) => request(app).post('/api/quotes/staff').set(staff).send({ ...base, ...extra });
 const send = (id: string) => request(app).post(`/api/quotes/${id}/send`).set(staff);
 const pathOf = (url: string) => new URL(url).pathname;
-const accept = (path: string, form: Record<string, string> = { typedName: 'Alice Ames', agree: 'yes' }) => request(app).post(path).type('form').send(form);
+const accept = (path: string, form: Record<string, string> = { typedName: 'Alice Ames', agree: 'yes', terms: legalJson.version }) => request(app).post(path).type('form').send(form);
 
 describe('proposal builder', () => {
   it('is staff only', async () => {
@@ -155,6 +156,22 @@ describe('proposal builder', () => {
     const path = pathOf((await send(id)).body.data.viewUrl);
     const client = await request(app).get(`${path}/pdf`).buffer(true);
     expect(client.headers['content-type']).toBe('application/pdf');
+  });
+
+  it('names the Terms, and records the version the client was shown', async () => {
+    const id = (await create()).body.data._id;
+    const path = pathOf((await send(id)).body.data.viewUrl);
+    const page = (await request(app).get(path)).text;
+    expect(page).toMatch(/and the <a href="[^"]+\/legal\/terms" target="_blank"[^>]*>Terms &amp; Conditions<\/a> \(version/);
+    expect(page).toContain(`name="terms" value="${legalJson.version}"`);
+    // Opened before the Terms changed, or before the page named them: nothing is accepted until they've seen the new ones.
+    for (const form of [{ typedName: 'Alice Ames', agree: 'yes', terms: '1.0' }, { typedName: 'Alice Ames', agree: 'yes' }]) {
+      const r = await accept(path, form as Record<string, string>);
+      expect(r.status).toBe(409); expect(r.text).toContain('Our Terms have changed'); expect(r.text).toContain(`href="${path}"`);
+    }
+    expect((await Quote.findById(id))!.status).toBe('proposed');
+    expect((await accept(path)).status).toBe(200);
+    expect((await Quote.findById(id))!.acceptance?.termsVersion).toBe(legalJson.version);
   });
 
   it('converts the accepted version: custom lines and the discount reach the invoice', async () => {

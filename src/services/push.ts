@@ -41,6 +41,14 @@ export async function notifyStaff(n: Note) {
   } catch (e) { log('push', e); }
 }
 
+/** The same for some of the team only, in their own inbox and on their phones: something only admins can do. Never throws. */
+export async function notifyPeople(ids: string[], n: Note) {
+  try { await Notification.insertMany(ids.map((clerkUserId) => ({ clerkUserId, ...fit(n) }))); }
+  catch (e) { log('notification', e); }
+  try { await sendExpoPush((await DeviceToken.find({ staff: true, clerkUserId: { $in: ids } }).select('token').lean()).map((t) => t.token), fit(n)); }
+  catch (e) { log('push', e); }
+}
+
 /** Sends through Expo's push service (it relays to FCM/APNs). Batches of 100; tokens Expo reports as gone are removed. */
 async function sendExpoPush(tokens: string[], n: Note) {
   if (!tokens.length || process.env.VITEST) return;

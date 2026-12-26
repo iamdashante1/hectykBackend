@@ -2,7 +2,9 @@ import type { Response } from 'express';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-export type PageField = { name: string; label: string; type: 'text' | 'textarea' | 'checkbox'; required?: boolean; maxLength?: number; autocomplete?: string };
+export type PageField =
+  | { name: string; label: string; type: 'text' | 'textarea' | 'checkbox'; required?: boolean; maxLength?: number; autocomplete?: string; /** Words in the label that open a page in a new tab. */ link?: { text: string; href: string } }
+  | { name: string; type: 'hidden'; value: string };
 export interface PageForm { action: string; label: string; fields?: PageField[] }
 export interface PageOptions {
   title: string;
@@ -24,9 +26,11 @@ const BTN = 'background:#F5F5F7;color:#08090B;font:inherit;font-weight:600;borde
 const BTN2 = BTN.replace('background:#F5F5F7;color:#08090B', 'background:#26272D;color:#F5F5F7');
 const BOX = 'box-sizing:border-box;width:100%;background:#08090B;color:#F5F5F7;font:inherit;font-size:17px;border:1px solid #3F3F46;border-radius:14px;padding:13px 14px';
 const formHtml = (f: PageForm, button: string) => `<form method="post" action="${esc(f.action)}" style="margin:0">${(f.fields ?? []).map(field).join('')}<button type="submit" style="${button}">${esc(f.label)}</button></form>`;
+const linked = (label: string, l?: { text: string; href: string }) => (l ? esc(label).replace(esc(l.text), () => `<a href="${esc(l.href)}" target="_blank" rel="noopener noreferrer" style="color:#C8F542">${esc(l.text)}</a>`) : esc(label));
 const field = (f: PageField): string =>
-  f.type === 'checkbox'
-    ? `<label style="display:flex;gap:10px;align-items:flex-start;text-align:left;color:#D4D4D8;line-height:1.45;margin:0 0 18px"><input type="checkbox" name="${esc(f.name)}" value="yes"${f.required ? ' required' : ''} style="margin-top:3px;width:18px;height:18px;flex:none"><span>${esc(f.label)}</span></label>`
+  f.type === 'hidden' ? `<input type="hidden" name="${esc(f.name)}" value="${esc(f.value)}">`
+  : f.type === 'checkbox'
+    ? `<label style="display:flex;gap:10px;align-items:flex-start;text-align:left;color:#D4D4D8;line-height:1.45;margin:0 0 18px"><input type="checkbox" name="${esc(f.name)}" value="yes"${f.required ? ' required' : ''} style="margin-top:3px;width:18px;height:18px;flex:none"><span>${linked(f.label, f.link)}</span></label>`
     : `<label style="display:block;text-align:left;margin:0 0 16px"><span style="display:block;color:#A1A1AA;font-size:14px;margin-bottom:6px">${esc(f.label)}</span>${f.type === 'textarea' ? '<textarea rows="5"' : '<input type="text"'} name="${esc(f.name)}"${f.required ? ' required' : ''}${f.maxLength ? ` maxlength="${f.maxLength}"` : ''}${f.autocomplete ? ` autocomplete="${esc(f.autocomplete)}"` : ''} style="${BOX}${f.type === 'textarea' ? ';display:block;resize:vertical' : ''}">${f.type === 'textarea' ? '</textarea>' : ''}</label>`;
 
 /**

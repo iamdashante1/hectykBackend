@@ -1,3 +1,4 @@
+import legalJson from '../catalog/legal.json' with { type: 'json' };
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -72,7 +73,7 @@ let n = 0;
 const invoice = (o: object = {}) => Invoice.create({ number: `HX-${++n}`, clerkUserId: 'boss', clientName: 'Boss', clientEmail: 'boss@example.com', currency: 'JMD', lineItems: [{ description: 'Work', quantity: 1, unitAmount: 1000 }], total: 1000, status: 'draft', ...o });
 const proposal = async (o: object = {}) => (await post('/api/quotes/staff', { title: 'Site', clientId: 'boss', contact: { name: 'Boss', email: 'boss@example.com' }, tierId: 'starter', items: [], customLines: [], ...o }).expect(201)).body.data;
 const send = async (id: string) => { const r = (await post(`/api/quotes/${id}/send`).expect(200)).body.data; return { ...r, path: new URL(r.viewUrl).pathname as string }; };
-const accept = (path: string) => request(app).post(path).type('form').send({ typedName: 'Boss', agree: 'yes' });
+const accept = (path: string) => request(app).post(path).type('form').send({ typedName: 'Boss', agree: 'yes', terms: legalJson.version });
 const ask = (who: string) => post('/api/quotes', { tierId: 'starter', items: [{ id: 'page', qty: 1 }], name: 'Mel', email: `${who}@example.com`, consent: true }, as(who)).expect(201);
 
 describe('quotes from someone on a client’s team', () => {

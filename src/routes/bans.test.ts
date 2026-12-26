@@ -1,3 +1,4 @@
+import legalJson from '../catalog/legal.json' with { type: 'json' };
 import { readFileSync } from 'node:fs';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
@@ -201,7 +202,7 @@ describe('ways round a ban', () => {
     const a = await Approval.create({ clerkUserId: me, projectId: p.id, kind: 'design-review', title: 'Home page', previewUrl: 'https://x.test', sentTo: contact.email, tokenHash: r.hash, tokenExpiresAt: later(5), words: 'w' });
     const k = await Contract.create({ clientId: me, title: 'Agreement', status: 'sent', signer: contact, signTokenHash: c.hash, signTokenExpiresAt: later(5) });
     await ban().expect(201);
-    const sign = { typedName: 'Alex Morgan', agree: 'yes' };
+    const sign = { typedName: 'Alex Morgan', agree: 'yes', terms: legalJson.version };
     for (const url of [`/api/proposal/${q.token}`, `/api/review/${r.token}/approve`, `/api/sign/${c.token}`]) expect([url.split('/')[2], (await request(app).post(url).type('form').send(sign)).status]).toEqual([url.split('/')[2], 403]);
     for (const url of [`/api/proposal/${q.token}`, `/api/review/${r.token}`, `/api/sign/${c.token}`]) expect((await request(app).get(url)).text).toContain('suspended');
     expect([(await Quote.findById(quote.id))!.status, (await Approval.findById(a.id))!.status, (await Contract.findById(k.id))!.status]).toEqual(['proposed', 'pending', 'sent']);

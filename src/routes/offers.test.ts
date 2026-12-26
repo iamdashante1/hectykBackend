@@ -1,3 +1,4 @@
+import legalJson from '../catalog/legal.json' with { type: 'json' };
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -63,7 +64,7 @@ const over = (h: object) => M.OfferHold.updateMany({}, { $set: h });
 const base = () => ({ title: 'Site', clientId: me, contact: { name: 'Kim Lee', email: `${me}@example.com` }, tierId: 'starter', items: [], customLines: [] });
 const propose = (o: object = {}) => request(app).post('/api/quotes/staff').set(staff).send({ ...base(), useOffer: true, ...o });
 const send = async (id: string) => new URL((await request(app).post(`/api/quotes/${id}/send`).set(staff).expect(200)).body.data.viewUrl).pathname;
-const accept = (path: string) => request(app).post(path).type('form').send({ typedName: 'Kim Lee', agree: 'yes' });
+const accept = (path: string) => request(app).post(path).type('form').send({ typedName: 'Kim Lee', agree: 'yes', terms: legalJson.version });
 
 describe('two calendar months, in Jamaica', () => {
   it.each([

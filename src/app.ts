@@ -17,6 +17,7 @@ import { invoicesRouter } from './routes/invoices.js';
 import { meetingsRouter, notificationsRouter, supportRouter } from './routes/desk.js';
 import { meRouter, staffRouter, teamRouter } from './routes/team.js';
 import { handoverRouter } from './routes/handover.js';
+import { legalRouter } from './routes/legal.js';
 import { deliveryRouter, onboardingRouter, preferencesRouter, projectsRouter } from './routes/projects.js';
 import { catalogRouter, quotesRouter } from './routes/quotes.js';
 import { testimonialsRouter } from './routes/testimonials.js';
@@ -56,6 +57,7 @@ export function createApp() {
   app.use('/api/delivery', deliveryRouter);
   app.use('/api/onboarding', onboardingRouter);
   app.use('/api/preferences', preferencesRouter);
+  app.use('/api/legal', legalRouter);
   app.use('/api/approvals', approvalsRouter);
   app.use('/api/testimonials', testimonialsRouter);
   app.use('/api/support', supportRouter);

@@ -1,0 +1,14 @@
+{
+  "version": "3.0",
+  "effective": "2026-12-16",
+  "updated": "2026-12-25",
+  "changes": [
+    {
+      "version": "3.0",
+      "effective": "2026-12-25",
+      "documents": ["terms", "privacy"],
+      "first": true,
+      "summary": []
+    }
+  ]
+}
