@@ -2,7 +2,8 @@ import { Schema, model } from 'mongoose';
 
 export const DELIVERY_STATUSES = ['awaiting_info', 'scheduled', 'in_progress', 'awaiting_approval', 'delivered', 'blocked'] as const;
 
-export const PROJECT_STATUSES = ['requested', 'pitch', 'onboarding', 'design', 'build', 'review', 'launched', 'paused', 'declined'] as const;
+export const PROJECT_STATUSES = ['requested', 'pitch', 'onboarding', 'design', 'build', 'review', 'launched', 'paused', 'declined', 'cancelled'] as const;
+export const ASK_KINDS = ['cancel', 'pause', 'resume'] as const;
 
 const milestoneSchema = new Schema({ title: { type: String, required: true, trim: true, maxlength: 200 }, done: { type: Boolean, default: false } }, { _id: false });
 
@@ -17,6 +18,22 @@ const projectSchema = new Schema(
     status: { type: String, enum: PROJECT_STATUSES, default: 'onboarding' },
     addedFinished: Boolean, // built before we added it here: its launch isn't news, so nothing automatic is sent about it
     milestones: { type: [milestoneSchema], default: [] },
+    // The client asked to cancel, pause or resume, and staff haven't answered (controllers/projectAsks.ts). One at a time.
+    ask: {
+      type: new Schema({ kind: { type: String, enum: ASK_KINDS, required: true }, reason: { type: String, maxlength: 2000 }, at: { type: Date, required: true }, by: { type: String, required: true }, name: { type: String, maxlength: 200 } }),
+      default: undefined,
+    },
+    // The last answer, kept so the client can read why.
+    askAnswer: { type: new Schema({ kind: { type: String, enum: ASK_KINDS, required: true }, accepted: { type: Boolean, required: true }, note: { type: String, maxlength: 1000 }, at: { type: Date, required: true } }, { _id: false }), default: undefined },
+    pausedFrom: { type: String, enum: PROJECT_STATUSES }, // where Resume goes back to
+    cancelledFrom: { type: String, enum: PROJECT_STATUSES }, // 'requested': a brief taken back before any work
+    cancelledAt: Date,
+    cancelReason: { type: String, maxlength: 2000 },
+    // Set when it launches: the portal then asks for a review, twice at most (controllers/testimonials.ts).
+    reviewAsk: {
+      type: new Schema({ since: { type: Date, required: true }, closed: { type: Number, default: 0 }, closedAt: Date }, { _id: false }),
+      default: undefined,
+    },
     // The client's brief, when they asked for the project themselves (POST /api/projects/requests).
     brief: {
       type: new Schema({

@@ -137,6 +137,58 @@ describe('client reviews', () => {
     expect((await Testimonial.findOne())!.status).toBe('pending');
   });
 
+  describe('asking when a project launches', () => {
+    const ask = async (id = me) => (await request(app).get('/api/testimonials/mine/ask').set(as(id)).expect(200)).body.data;
+    const close = (id = me) => request(app).post('/api/testimonials/mine/ask/close').set(as(id)).send({});
+    const make = (extra: object = {}) => Project.create({ clerkUserId: me, name: 'Shop', status: 'review', ...extra });
+    const move = (p: { id: string }, status: string) => request(app).patch(`/api/projects/${p.id}`).set(staff).send({ status }).expect(200);
+    const daysPass = (days: number) => Project.updateMany({ 'reviewAsk.closedAt': { $exists: true } }, { $set: { 'reviewAsk.closedAt': new Date(Date.now() - days * 864e5) } });
+
+    it('asks once staff mark it launched, never about older launches or other stages', async () => {
+      expect(await ask()).toBeNull(); // launched before this existed
+      const p = await make();
+      await move(p, 'build'); expect(await ask()).toBeNull();
+      await move(p, 'launched'); expect(await ask()).toEqual({ projectId: p.id, name: 'Shop' });
+      await move(p, 'paused'); expect(await ask()).toBeNull();
+      const old = await make({ clerkUserId: 'user_old', addedFinished: true });
+      await move(old, 'launched'); expect(await ask('user_old')).toBeNull();
+    });
+
+    it('asks once more a week after it is closed, then never again', async () => {
+      const p = await make(); await move(p, 'launched');
+      await close().expect(204); await close().expect(204); // pressed twice: counts once
+      expect((await Project.findById(p.id))!.reviewAsk!.closed).toBe(1);
+      expect(await ask()).toBeNull();
+      await daysPass(6); expect(await ask()).toBeNull();
+      await daysPass(8); expect((await ask()).name).toBe('Shop');
+      await close().expect(204); await daysPass(60);
+      expect(await ask()).toBeNull();
+      await move(p, 'build'); await move(p, 'launched'); // launched again: already asked
+      expect(await ask()).toBeNull();
+    });
+
+    it('stops once they leave a review, even if they take it back', async () => {
+      await move(await make(), 'launched');
+      await save().expect(200); expect(await ask()).toBeNull();
+      await request(app).delete('/api/testimonials/mine').set(as()).expect(204);
+      expect(await ask()).toBeNull();
+      await move(await make({ name: 'Second' }), 'launched'); // a later project may be asked about
+      expect((await ask()).name).toBe('Second');
+    });
+
+    it('asks only people who can answer, about their own account, and follows a transfer', async () => {
+      await move(await make(), 'launched');
+      await Membership.create([{ ownerId: me, memberId: 'user_plain', email: 'p@example.com' }, { ownerId: me, memberId: 'user_adm', email: 'a@example.com', role: 'admin' }]);
+      expect(await ask('user_plain')).toBeNull(); await close('user_plain').expect(403);
+      expect(await ask('user_other')).toBeNull(); await close('user_other').expect(204);
+      expect((await request(app).get('/api/testimonials/mine/ask').set(staff).expect(200)).body.data).toBeNull();
+      await request(app).get('/api/testimonials/mine/ask').expect(401);
+      expect((await ask('user_adm')).name).toBe('Shop');
+      await request(app).post('/api/team/transfer').set(as()).send({ memberId: 'user_adm' }).expect(200);
+      expect((await ask('user_adm')).name).toBe('Shop'); expect(await ask()).toBeNull();
+    });
+  });
+
   it('moves with the account when it is handed over', async () => {
     await save();
     await Membership.create({ ownerId: me, memberId: 'user_next', email: 'n@example.com' });

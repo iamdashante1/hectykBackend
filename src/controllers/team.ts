@@ -110,7 +110,7 @@ export const getMe: RequestHandler = async (req, res, next) => {
       if (onboarding !== 'done' && await Client.exists({ linkedTo: ownerOf(req) })) onboarding = 'done';
     }
     res.json({ data: {
-      userId: p.clerkUserId, role: p.role, orgRole: p.role === 'client' ? p.orgRole : undefined, ownerId: ownerOf(req), onboarding,
+      userId: p.clerkUserId, role: p.role, orgRole: p.role === 'client' ? p.orgRole : undefined, ...(p.teamAdmin ? { teamAdmin: true } : {}), ownerId: ownerOf(req), onboarding,
       invoices: p.role !== 'client' || canSeeInvoices(p), ...(invitation ? { invitation } : {}), ...(matched ? { matched } : {}),
     } });
   } catch (e) { next(e); }
@@ -494,13 +494,14 @@ export const postStaffPeople: RequestHandler = async (req, res, next) => {
 export const getStaffQueues: RequestHandler = async (_req, res, next) => {
   try {
     const open: Record<string, unknown> = { $in: ['awaiting_info', 'scheduled', 'in_progress', 'awaiting_approval', 'blocked'] };
-    const [meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts, testimonials] = await Promise.all([
+    const [meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts, testimonials, projectAsks] = await Promise.all([
       Meeting.countDocuments({ status: 'requested' }), SupportRequest.countDocuments({ status: 'open' }),
       Invoice.countDocuments({ status: 'draft' }), Invoice.countDocuments({ status: 'issued' }),
       DeliveryItem.countDocuments({ status: open as never }), Project.countDocuments({ status: { $in: ['onboarding', 'design', 'build', 'review'] } }),
       Invoice.countDocuments({ status: 'draft', retainerId: { $type: 'string' } }), // monthly drafts waiting to be issued
       Testimonial.countDocuments({ status: 'pending' }),
+      Project.find({ ask: { $exists: true } }).select('name clerkUserId ask').sort({ 'ask.at': 1 }).limit(50).lean(), // clients asking to cancel, pause or resume
     ]);
-    res.json({ data: { meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts, testimonials } });
+    res.json({ data: { meetings, support, draftInvoices, issuedInvoices, openDelivery, activeProjects, retainerDrafts, testimonials, projectAsks } });
   } catch (e) { next(e); }
 };

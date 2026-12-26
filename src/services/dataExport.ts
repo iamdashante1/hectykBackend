@@ -68,6 +68,8 @@ export async function collect(req: Request): Promise<Section[]> {
     { title: 'Business details', note: 'Your answers from onboarding and Project details.', items: onboarding ? [[...answers(onboarding.answers), ...answers(onboarding.details), ['Submitted', onboarding.completedAt]]] : [] },
     { title: 'Projects', items: projects.map((p) => [
       ['Project', p.name], ['Status', words(p.status)], ['Added', p.createdAt], ['Milestones', p.milestones.map((m) => `${m.title}${m.done ? ' (done)' : ''}`)],
+      ...(p.ask ? ([['You asked to', p.ask.kind], ['Your reason', p.ask.reason], ['Asked on', p.ask.at]] as Row[]) : []),
+      ...(p.cancelledAt ? ([['Cancelled', p.cancelledAt], ['Reason', p.cancelReason]] as Row[]) : []),
       ['Website', handovers.find((h) => h.projectId === String(p._id))?.liveUrl],
       ...(p.brief ? ([['What you asked for', p.brief.goal], ['Needs', p.brief.needs], ['Current website', p.brief.site], ['Budget', p.brief.budget], ['Timeline', p.brief.timeline], ['Deadline', p.brief.deadline], ['References', p.brief.refs]] as Row[]) : []),
     ]) },

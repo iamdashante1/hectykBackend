@@ -125,6 +125,13 @@ describe('engaging during a promo', () => {
     expect(await Inquiry.countDocuments()).toBe(1); expect(await holds()).toHaveLength(0);
   });
 
+  it('is still for someone who only took back a brief', async () => {
+    await promo();
+    await Project.create({ clerkUserId: me, name: 'Idea', status: 'cancelled', cancelledFrom: 'requested', createdAt: new Date(now() - 30 * DAY) });
+    await request(app).post('/api/meetings').set(as(me)).send({ title: 'Next thing' });
+    expect(await holds()).toHaveLength(1);
+  });
+
   it('isn’t for existing clients', async () => {
     await promo();
     await Project.create({ clerkUserId: me, name: 'Old', status: 'build', createdAt: new Date(now() - 30 * DAY) });

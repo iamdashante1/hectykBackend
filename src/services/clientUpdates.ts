@@ -12,7 +12,7 @@ import { emailTeam, pushToTeam } from './teamNotify.js';
  * respects their Settings choices through notify()). Never throws; a failed message never undoes the staff action.
  */
 
-const LABEL: Record<string, string> = { ...Object.fromEntries(PHASES), launched: 'Launched', paused: 'Paused' };
+const LABEL: Record<string, string> = { ...Object.fromEntries(PHASES), launched: 'Launched', paused: 'Paused', cancelled: 'Cancelled' };
 const phaseLabel = (s: string) => LABEL[s] ?? s;
 
 interface ProjectLike { id: string; name: string; clerkUserId: string; tierId?: string | null; milestones: { title: string; done: boolean }[] }

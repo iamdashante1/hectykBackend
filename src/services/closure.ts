@@ -32,7 +32,7 @@ export interface Blocker { kind: 'invoice' | 'project' | 'proposal' | 'plan' | '
 export async function blockers(id: string, now = new Date()): Promise<Blocker[]> {
   const [invoices, projects, proposals, plans, meetings, members] = await Promise.all([
     Invoice.find({ clerkUserId: id, status: 'issued' }).select('number').lean(),
-    Project.find({ clerkUserId: id, status: { $nin: ['launched', 'declined', 'pitch'] } }).select('name').lean(),
+    Project.find({ clerkUserId: id, status: { $nin: ['launched', 'declined', 'pitch', 'cancelled'] } }).select('name').lean(),
     Quote.find({ $or: [{ clerkUserId: id }, { clientId: id }], status: 'accepted' }), // agreed, and not a project yet
     Retainer.find({ clientId: id, status: 'active' }).select('title').lean(),
     Meeting.find({ clerkUserId: id, $or: [{ status: 'confirmed', startsAt: { $gt: now } }, { status: 'requested' }] }).select('title').lean(),

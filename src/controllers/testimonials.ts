@@ -34,7 +34,7 @@ export const getMine: RequestHandler = async (req, res, next) => {
     const account = ownerOf(req), me = req.principal!.clerkUserId;
     const [t, client, people, onb] = await Promise.all([Testimonial.findOne({ clerkUserId: account }), isClient(account), describeUsers([me]), Onboarding.findOne({ clerkUserId: account }).select('answers').lean()]);
     const org = (onb?.answers as Record<string, string> | undefined)?.org ?? '';
-    res.json({ data: { mayWrite: mayWrite(req), isClient: client, testimonial: mine(t), suggested: { name: people[me]?.name ?? '', role: people[me]?.jobTitle ?? '', company: people[me]?.company || org } } });
+    res.json({ data: { mayWrite: mayWrite(req), isClient: client || !!t, testimonial: mine(t), suggested: { name: people[me]?.name ?? '', role: people[me]?.jobTitle ?? '', company: people[me]?.company || org } } });
   } catch (e) { next(e); }
 };
 
@@ -43,7 +43,8 @@ export const putMine: RequestHandler = async (req, res, next) => {
     if (!mayWrite(req)) throw forbidden('Only the account owner or a team admin can leave the review');
     const { agree: _agree, ...b } = testimonialBody.parse(req.body);
     const account = ownerOf(req);
-    if (!(await isClient(account))) throw new HttpError(409, 'no_project', 'You can leave a review once we’ve started a project together.');
+    // A review they already left stays theirs to change, even if their only project was cancelled since.
+    if (!(await isClient(account)) && !(await Testimonial.exists({ clerkUserId: account }))) throw new HttpError(409, 'no_project', 'You can leave a review once we’ve started a project together.');
     const now = new Date();
     const save = () => Testimonial.findOneAndUpdate(
       { clerkUserId: account },
@@ -62,11 +63,42 @@ export const putMine: RequestHandler = async (req, res, next) => {
 export const deleteMine: RequestHandler = async (req, res, next) => {
   try {
     if (!mayWrite(req)) throw forbidden('Only the account owner or a team admin can remove the review');
-    const t = await Testimonial.findOneAndDelete({ clerkUserId: ownerOf(req) });
+    const account = ownerOf(req);
+    // They have answered: taking the review back must not make the portal ask for another.
+    if (await Testimonial.exists({ clerkUserId: account })) await Project.updateMany({ clerkUserId: account, reviewAsk: { $exists: true } }, { $set: { 'reviewAsk.closed': ASKS } }, { timestamps: false });
+    const t = await Testimonial.findOneAndDelete({ clerkUserId: account });
     if (t) {
       await audit(req, 'testimonial.remove', t.clerkUserId, `${t.name} removed their review`);
       if (t.status === 'published') await notifyStaff({ title: `${t.name} removed their review`, body: 'It’s no longer on the website.', url: '/(app)/testimonials' });
     }
+    res.status(204).end();
+  } catch (e) { next(e); }
+};
+
+// ---------- asking for one when a project launches ----------
+
+const ASKS = 2, ASK_AGAIN_MS = 7 * 864e5;
+/** Launched projects we may ask about now: not asked yet, or closed once at least a week ago. */
+const due = (account: string) => ({
+  clerkUserId: account, status: 'launched' as const, 'reviewAsk.since': { $exists: true },
+  $or: [{ 'reviewAsk.closed': 0 }, { 'reviewAsk.closed': { $lt: ASKS }, 'reviewAsk.closedAt': { $lte: new Date(Date.now() - ASK_AGAIN_MS) } }],
+});
+
+/** The finished project the portal should ask about, or null. */
+export const getAsk: RequestHandler = async (req, res, next) => {
+  try {
+    if (!mayWrite(req)) return void res.json({ data: null });
+    const account = ownerOf(req);
+    const [p, answered] = await Promise.all([Project.findOne(due(account)).sort({ 'reviewAsk.since': -1 }).select('name').lean(), Testimonial.exists({ clerkUserId: account })]);
+    res.json({ data: p && !answered ? { projectId: String(p._id), name: p.name } : null });
+  } catch (e) { next(e); }
+};
+
+/** "Not now": counts for the whole account and every project due, so nobody is asked twice in a row. */
+export const closeAsk: RequestHandler = async (req, res, next) => {
+  try {
+    if (!mayWrite(req)) throw forbidden('Only the account owner or a team admin can leave the review');
+    await Project.updateMany(due(ownerOf(req)), { $inc: { 'reviewAsk.closed': 1 }, $set: { 'reviewAsk.closedAt': new Date() } }, { timestamps: false });
     res.status(204).end();
   } catch (e) { next(e); }
 };

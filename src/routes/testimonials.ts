@@ -14,4 +14,6 @@ export const testimonialsRouter = Router();
 testimonialsRouter.get('/', c.getPublished); // public: the website
 testimonialsRouter.get('/mine', requireAuth, c.getMine);
 testimonialsRouter.put('/mine', requireAuth, saveLimit, c.putMine);
+testimonialsRouter.get('/mine/ask', requireAuth, c.getAsk);
+testimonialsRouter.post('/mine/ask/close', requireAuth, c.closeAsk);
 testimonialsRouter.delete('/mine', requireAuth, c.deleteMine);

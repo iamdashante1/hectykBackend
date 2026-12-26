@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/projects.js';
+import * as asks from '../controllers/projectAsks.js';
 import * as mail from '../controllers/projectEmails.js';
 import { whenOn } from '../services/flags.js';
 import { clientsOnly, notForStaff } from '../services/staffAccounts.js';
@@ -12,12 +13,23 @@ const claimLimit = rateLimit({
   message: { error: { code: 'rate_limited', message: 'Too many tries. Wait 15 minutes, or email us and we’ll link it for you.' } },
 });
 
+// Every ask alerts the team.
+const askLimit = rateLimit({
+  windowMs: 60 * 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.principal!.clerkUserId,
+  message: { error: { code: 'rate_limited', message: 'Too many changes. Please try again in an hour, or email us.' } },
+});
+
 export const projectsRouter = Router();
 projectsRouter.use(requireAuth);
 projectsRouter.get('/', c.getProjects);
 projectsRouter.post('/requests', clientsOnly, whenOn('project-requests'), c.postProjectRequest); // a client's own brief
 projectsRouter.post('/claim', clientsOnly, claimLimit, c.postProjectClaim); // signed up later: brings over work we already had for them
 projectsRouter.get('/:id', c.getById);
+projectsRouter.post('/:id/ask', clientsOnly, askLimit, asks.postAsk); // the client asks to cancel, pause or resume
+projectsRouter.delete('/:id/ask', clientsOnly, asks.deleteAsk);
+projectsRouter.get('/:id/open-work', requireRole('admin', 'team'), asks.getOpenWork);
+projectsRouter.post('/:id/ask/answer', requireRole('admin', 'team'), asks.postAnswer);
+projectsRouter.post('/:id/cancel', requireRole('admin', 'team'), asks.postCancel);
 projectsRouter.post('/', requireRole('admin', 'team'), notForStaff, c.postProjects);
 projectsRouter.get('/:id/emails', requireRole('admin', 'team'), mail.getProjectEmails);
 projectsRouter.post('/:id/emails', requireRole('admin', 'team'), mail.postProjectEmail); // staff send one of the project emails

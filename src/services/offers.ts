@@ -59,7 +59,7 @@ async function isNew({ account, email }: { account?: string; email?: string }, s
   if (email) for (const c of await Client.find({ email }).select('linkedTo').lean()) ids.push(`${LOCAL_PREFIX}${String(c._id)}`, ...(c.linkedTo ? [c.linkedTo] : []));
   const [agreed, worked] = await Promise.all([
     Quote.exists({ $or: mine, status: { $in: ['accepted', 'converted'] }, ...(except ? { _id: { $ne: except } } : {}) }),
-    ids.length ? Project.exists({ clerkUserId: { $in: ids }, $or: [{ status: 'launched' }, { status: { $nin: ['requested', 'pitch', 'declined'] }, createdAt: { $lt: since } }] }) : null,
+    ids.length ? Project.exists({ clerkUserId: { $in: ids }, $or: [{ status: 'launched' }, { status: { $nin: ['requested', 'pitch', 'declined'] }, cancelledFrom: { $ne: 'requested' }, createdAt: { $lt: since } }] }) : null,
   ]);
   return !agreed && !worked;
 }

@@ -1,4 +1,5 @@
 import type { RequestHandler } from 'express';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { chooseNewsletter, newsletterChoice } from '../services/newsletter.js';
@@ -21,10 +22,11 @@ import { tasksFollow } from '../services/milestoneTasks.js';
 import { claimProject, ensureCodes, tellStaffJoined } from '../services/projectClaims.js';
 import { recordEngagement } from '../services/offers.js';
 import { ownerOnly } from './team.js';
+import { ALLOWED, WORKING } from './projectAsks.js';
 
 /** Handlers for routes/projects.ts (wiring, paths and middleware live there). */
 /** A pitch or declined pitch isn't the client's project yet: no client messages. */
-export const SILENT_STATUSES = new Set(['pitch', 'declined']);
+export const SILENT_STATUSES = new Set(['pitch', 'declined', 'cancelled']);
 
 export const getProjects: RequestHandler = async (req, res, next) => {
   try {
@@ -118,14 +120,21 @@ export const postProjects: RequestHandler = async (req, res, next) => {
 
 export const patchById: RequestHandler = async (req, res, next) => {
   try {
-    const b = z.object({ status: z.enum(PROJECT_STATUSES).optional(), milestones: milestones.optional() }).parse(req.body);
+    const b = z.object({ status: z.enum(PROJECT_STATUSES).exclude(['cancelled']).optional(), milestones: milestones.optional() }).parse(req.body);
     const p = await Project.findById(idParam(req));
     if (!p) throw notFound('Project');
     const before = p.status;
     const beforeMilestones = p.milestones.map((m) => ({ title: m.title, done: m.done }));
     if (b.status) p.status = b.status;
+    if (b.status === 'launched' && before !== 'launched' && !p.addedFinished && !p.reviewAsk) p.set('reviewAsk', { since: new Date() });
+    if (b.status && b.status !== before) {
+      p.pausedFrom = b.status === 'paused' && WORKING.includes(before) ? before : undefined;
+      if (before === 'cancelled') p.set({ cancelledFrom: undefined, cancelledAt: undefined, cancelReason: undefined }); // opened again
+      if (p.ask && !ALLOWED[p.ask.kind].includes(b.status)) p.set('ask', undefined); // e.g. asked to pause, and now it is
+      p.$where = { status: before }; // the client may have cancelled it a moment ago
+    }
     if (b.milestones) p.set('milestones', b.milestones);
-    await p.save();
+    await p.save().catch((e: unknown) => { throw e instanceof mongoose.Error.DocumentNotFoundError ? new HttpError(409, 'changed', 'This project just changed. Open it again first.') : e; });
     if (b.milestones) await tasksFollow(p.id, beforeMilestones.map((m) => m.title), b.milestones.map((m) => m.title));
     if (b.status) await projectStatusChanged(p, before, b.status);
     if (b.milestones && !SILENT_STATUSES.has(p.status)) await milestonesCompleted(p, beforeMilestones);
