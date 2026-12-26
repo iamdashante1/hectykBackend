@@ -144,7 +144,7 @@ describe('sending', () => {
 describe('scheduling', () => {
   it('sends at its time, once, and can be taken off the schedule', async () => {
     await seed();
-    const d = await create(), at = new Date(Date.now() + 3600_000);
+    const d = await create(), at = new Date(Date.now() + 5 * 60_000); // under the 10 minutes after which a send counts as stalled
     expect((await post(`/issues/${d._id}/schedule`, { sendAt: new Date(Date.now() - 1000) })).status).toBe(422);
     await post(`/issues/${d._id}/schedule`, { sendAt: at }).expect(200);
     expect((await request(app).put(`${base}/issues/${d._id}`).set(staff).send({ subject: '' })).status).toBe(422); // must stay complete

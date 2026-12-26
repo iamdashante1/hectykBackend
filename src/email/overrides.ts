@@ -51,6 +51,8 @@ const meetingLinks = (d: Record<string, string>): Block[] => [
 export const OVERRIDES: Record<string, Override> = {
   verify: withCode('Confirm it’s you'),
   reset: withCode('Reset your password'),
+  // As many changes as there are (change_1, change_2…).
+  'legal-update': (t, d) => ({ ...t, blocks: t.blocks.map((b) => (b[0] === 'bullets' ? ['bullets', listOf(d, 'change')] : b)) }),
   // Clerk doesn't always know a first name, and "Hi ," reads badly.
   'pw-changed': (t) => ({ ...t, opt: [], blocks: t.blocks.map((b) => (b[0] === 'p' ? ['p', 'The password for your Hectyk account was changed.'] : b[0] === 'panel' ? ['panel', [['When', '{{event_date}}']]] : b)) }),
   // Below: designs whose lists, reasons and names were sample copy. Staff type the real ones when they send.

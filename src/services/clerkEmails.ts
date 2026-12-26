@@ -18,8 +18,8 @@ function ours(e: ClerkEmail): { template: string; data: Record<string, string> }
   switch (e.slug) {
     case 'verification_code': return code ? { template: 'verify', data: { code } } : null;
     case 'reset_password_code': return code ? { template: 'reset', data: { code } } : null;
-    case 'password_changed': return { template: 'pw-changed', data: { event_date, settings_url: portalLink('/settings') } };
-    case 'new_device_sign_in': return { template: 'signin', data: { event_date, settings_url: portalLink('/settings') } };
+    case 'password_changed': return { template: 'pw-changed', data: { event_date, settings_url: portalLink('/settings#security') } };
+    case 'new_device_sign_in': return { template: 'signin', data: { event_date, settings_url: portalLink('/settings#security') } };
     case 'primary_email_address_changed': { const new_email = text(e.data?.new_email_address); return new_email ? { template: 'email-changed', data: { new_email, event_date } } : null; }
     default: return null;
   }
