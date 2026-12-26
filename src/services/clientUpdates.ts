@@ -17,17 +17,25 @@ const phaseLabel = (s: string) => LABEL[s] ?? s;
 
 interface ProjectLike { id: string; name: string; clerkUserId: string; tierId?: string | null; milestones: { title: string; done: boolean }[] }
 
-/** Statuses a client never hears about: a pitch isn't theirs yet, a declined pitch is handled in person. */
-const SILENT = new Set(['pitch', 'declined']);
+/** Before the work, and never news to the client: their own request waiting for us, a pitch that isn't theirs yet, one that was declined (handled in person). */
+const NOT_STARTED = new Set(['requested', 'pitch', 'declined']);
 
 export async function projectStatusChanged(p: ProjectLike, before: string, after: string) {
-  if (before === after || SILENT.has(after)) return;
-  const note = { title: `${p.name}: now ${phaseLabel(after).toLowerCase()}`, url: `/portal/projects/${p.id}` };
+  if (before === after || NOT_STARTED.has(after)) return;
+  const started = after === 'onboarding' && NOT_STARTED.has(before);
+  const note = { title: started ? `${p.name} has started` : `${p.name}: now ${phaseLabel(after).toLowerCase()}`, url: `/portal/projects/${p.id}` };
   await pushNotification(p.clerkUserId, note, 'updates');
   await pushToTeam(p.clerkUserId, note, 'updates', { projectId: p.id });
   const to = await contactEmail(p.clerkUserId);
   const projectUrl = portalLink(`/projects/${p.id}`);
   const nextMilestone = p.milestones.find((m) => !m.done)?.title ?? '';
+
+  if (started) { // the same email and key as a project we add ourselves (controllers/projects.ts), so it goes out once per project
+    const mail = { template: 'project-created', dedupeKey: `project-created-${p.id}`, data: { project_name: p.name, project_url: projectUrl } };
+    if (to) await notify({ to, recipientId: p.clerkUserId, ...mail });
+    await emailTeam({ ownerId: p.clerkUserId, ...mail, projectId: p.id, alreadySent: [to] });
+    return;
+  }
 
   if (after === 'launched') {
     // The "launched" email promises a live address and a handover area; send it only when both exist, else a plain status update.
@@ -41,7 +49,7 @@ export async function projectStatusChanged(p: ProjectLike, before: string, after
     }
   }
   const key = `status-${p.id}-${after}-${Date.now()}`;
-  const data = { project_name: p.name, current_status: phaseLabel(after), previous_status: SILENT.has(before) ? '' : phaseLabel(before), project_url: projectUrl, next_milestone: nextMilestone, phase_key: after };
+  const data = { project_name: p.name, current_status: phaseLabel(after), previous_status: NOT_STARTED.has(before) ? '' : phaseLabel(before), project_url: projectUrl, next_milestone: nextMilestone, phase_key: after };
   if (to) await notify({ to, recipientId: p.clerkUserId, template: 'status', dedupeKey: key, data });
   await emailTeam({ ownerId: p.clerkUserId, template: 'status', dedupeKey: key, data, projectId: p.id, alreadySent: [to] });
 }

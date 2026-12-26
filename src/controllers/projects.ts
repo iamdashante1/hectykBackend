@@ -102,7 +102,7 @@ export const postProjects: RequestHandler = async (req, res, next) => {
     const pitch = b.status === 'pitch';
     if (b.status === 'onboarding') await recordEngagement({ account: b.clerkUserId }, 'project', p.createdAt); // from its own start, or it would look like earlier work
     if (!pitch) {
-      const note = { title: `Project created: ${p.name}`, url: `/portal/projects/${p.id}` };
+      const note = { title: `${p.name} has started`, url: `/portal/projects/${p.id}` };
       await pushNotification(b.clerkUserId, note, 'updates');
       await pushToTeam(b.clerkUserId, note, 'updates', { projectId: p.id });
     }

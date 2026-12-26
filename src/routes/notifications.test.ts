@@ -96,6 +96,39 @@ describe('project updates', () => {
     expect(log?.status, log?.error ?? undefined).toBe('accepted');
   });
 
+  it.each(['requested', 'pitch'])('says a project has started, once, when it was %s', async (from) => {
+    const who = `user_start_${from}`, to = `${who}@example.com`, name = `Villa site ${from.length}`;
+    const made = from === 'pitch' ? await request(app).post('/api/projects').set(staff).send({ clerkUserId: who, name, status: 'pitch' })
+      : await request(app).post('/api/projects/requests').set(as(who)).send({ name, type: 'Website', goal: 'Let guests book villas online without calling us.', needs: ['Design'] });
+    expect(made.status).toBe(201);
+    const move = (status: string) => request(app).patch(`/api/projects/${made.body.data._id}`).set(staff).send({ status }).expect(200);
+    await move('onboarding');
+    expect(await logs('project-created', to)).toHaveLength(1);
+    expect(await logs('status', to)).toHaveLength(0);
+    expect((await Notification.find({ clerkUserId: who }).lean()).map((n) => n.title)).toEqual([`${name} has started`]);
+    await move('design'); await move(from === 'pitch' ? 'declined' : 'requested'); await move('onboarding'); await move('build'); await move('onboarding');
+    expect(await logs('project-created', to)).toHaveLength(1);
+    const read = JSON.stringify([await Notification.find({ clerkUserId: who }).select('title body').lean()]);
+    expect(read).not.toMatch(/onboarding|requested/i);
+  });
+
+  it('never calls a stage onboarding, or a request a stage, in an email', async () => {
+    const base = { dashboard_url: 'https://x.test', settings_url: 'https://x.test', support_url: 'https://x.test', team_email: 't@x.test', project_name: 'Acme', project_url: 'https://x.test/p' };
+    const started = renderEmail('project-created', base);
+    expect(started.subject).toBe('Acme has started');
+    for (const e of [started, renderEmail('status', { ...base, current_status: 'Design and prototyping', phase_key: 'design' })]) {
+      expect(e.html).toContain('Planning');
+      expect(`${e.subject}${e.html}${e.text}`).not.toMatch(/onboarding|requested/i);
+    }
+  });
+
+  it('respects someone who turned project emails off when their project starts', async () => {
+    await request(app).put('/api/preferences').set(as('user_hush')).send({ emails: { updates: false } }).expect(200);
+    const r = await request(app).post('/api/projects').set(staff).send({ clerkUserId: 'user_hush', name: 'Quiet', status: 'pitch' }).expect(201);
+    await request(app).patch(`/api/projects/${r.body.data._id}`).set(staff).send({ status: 'onboarding' }).expect(200);
+    expect((await logs('project-created', 'user_hush@example.com')).map((l) => l.status)).toEqual(['skipped']);
+  });
+
   it('says nothing to the client about a pitch', async () => {
     const r = await request(app).post('/api/projects').set(staff).send({ clerkUserId: 'user_pitch', name: 'Pitch', status: 'pitch' }).expect(201);
     await request(app).patch(`/api/projects/${r.body.data._id}`).set(staff).send({ status: 'declined' }).expect(200);
