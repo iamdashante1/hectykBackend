@@ -213,6 +213,18 @@ describe('portal offline: clients without accounts', () => {
     expect((await request(app).post('/api/staff/people').set(team).send({ ids: [c.body.data.id] })).body.data[c.body.data.id].name).toBe('Ocho Rios Spa');
   });
 
+  it('gives staff the guide a client picked, and nothing until they pick one', async () => {
+    const { Preference } = await import('../models/Work.js');
+    await Preference.create({ clerkUserId: 'user_guide', mascot: 'plink' });
+    await Preference.create({ clerkUserId: 'user_noguide', theme: 'dark' });
+    const people = (await request(app).post('/api/staff/people').set(team).send({ ids: ['user_guide', 'user_noguide'] })).body.data;
+    expect(people.user_guide).toMatchObject({ name: 'user_guide', mascot: 'plink' });
+    expect(people.user_noguide).not.toHaveProperty('mascot');
+    expect(people.user_noguide).not.toHaveProperty('theme'); // only the picture, none of their other choices
+    expect((await request(app).get('/api/staff/clients/user_guide').set(team)).body.data.mascot).toBe('plink');
+    expect((await request(app).get('/api/staff/clients/user_guide').set(alice)).status).toBe(403);
+  });
+
   it('runs a private pitch for a client without an account, then links them to their new account', async () => {
     const c = (await request(app).post('/api/staff/clients').set(team).send({ name: 'Treasure Beach Villas' })).body.data;
     const p = await request(app).post('/api/projects').set(team).send({ clerkUserId: c.id, name: 'Villa booking site', status: 'pitch' });

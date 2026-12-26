@@ -12,7 +12,7 @@ import { Ban } from '../models/Ban.js';
 import { Closure } from '../models/Closure.js';
 import { AuditEvent, Client, ClientNote, Contract, CONTRACT_STATUSES, DeviceToken, Expense, Task } from '../models/Admin.js';
 import { cloudinaryConfigured } from '../services/cloudinary.js';
-import { toSummary } from '../services/clients.js';
+import { toSummary, withGuides } from '../services/clients.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Invoice } from '../models/Invoice.js';
 import { Membership } from '../models/Team.js';
@@ -159,7 +159,7 @@ export const getClientsById: RequestHandler = async (req, res, next) => {
     const closing = await Closure.findOne({ clerkUserId: id }).select('state closesAt').lean();
     // What we wrote down before they had an account still counts, until they fill in their own.
     const before = await Client.findOne({ linkedTo: id }).select('phone company notes').lean();
-    res.json({ data: { ...Object.fromEntries((['phone', 'company', 'notes'] as const).filter((k) => before?.[k]).map((k) => [k, before![k]])), ...found, ...(await banOf(id)), ...(closing ? { closure: { state: closing.state, closesAt: closing.closesAt } } : {}) } });
+    res.json({ data: { ...Object.fromEntries((['phone', 'company', 'notes'] as const).filter((k) => before?.[k]).map((k) => [k, before![k]])), ...(await withGuides([found]))[0], ...(await banOf(id)), ...(closing ? { closure: { state: closing.state, closesAt: closing.closesAt } } : {}) } });
   } catch (e) { next(e); }
 };
 

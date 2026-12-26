@@ -10,7 +10,7 @@ import { FileAsset } from '../models/FileAsset.js';
 import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
 import { describeUsers, getUserEmail, hasPassword, isOnboarded, passwordMatches, searchUsers } from '../services/identity.js';
-import { describeLocalClients, searchLocalClients } from '../services/clients.js';
+import { describeLocalClients, searchLocalClients, withGuides } from '../services/clients.js';
 import { Onboarding } from '../models/Work.js';
 import { portalLink } from '../lib/links.js';
 import { day, notify } from '../services/notify.js';
@@ -478,7 +478,7 @@ export const getStaffClients: RequestHandler = async (req, res, next) => {
     // Portal accounts (Clerk) plus clients without an account, one list.
     const q = String(req.query.q ?? '').slice(0, 100);
     const [accounts, local] = await Promise.all([searchUsers(q), searchLocalClients(q)]);
-    const all = [...accounts, ...local], stopped = new Set(await Ban.distinct('clerkUserId'));
+    const all = [...await withGuides(accounts), ...local], stopped = new Set(await Ban.distinct('clerkUserId'));
     res.json({ data: all.map((c) => (stopped.has(c.id) ? { ...c, banned: true } : c)) });
   } catch (e) { next(e); }
 };
@@ -487,7 +487,7 @@ export const postStaffPeople: RequestHandler = async (req, res, next) => {
   try {
     const { ids } = z.object({ ids: z.array(z.string().max(100)).max(100) }).parse(req.body);
     const [accounts, local] = await Promise.all([describeUsers(ids), describeLocalClients(ids)]);
-    res.json({ data: { ...accounts, ...local } });
+    res.json({ data: { ...Object.fromEntries((await withGuides(Object.values(accounts))).map((p) => [p.id, p])), ...local } });
   } catch (e) { next(e); }
 };
 

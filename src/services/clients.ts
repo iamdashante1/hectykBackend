@@ -1,9 +1,18 @@
 import { greetingName } from '../lib/greeting.js';
 import { LOCAL_PREFIX } from '../lib/links.js';
 import { Client } from '../models/Admin.js';
+import { Preference } from '../models/Work.js';
 import { describeUsers, getUserEmail, type UserSummary } from './identity.js';
 
 export type ClientSummary = UserSummary & { local?: true; phone?: string; company?: string; notes?: string };
+
+/** Adds the guide each person picked in the portal (`mascot`), which is their picture there and in the app. Left out until they pick one. */
+export async function withGuides<T extends { id: string }>(people: T[]): Promise<(T & { mascot?: string })[]> {
+  if (!people.length) return people;
+  const picked = await Preference.find({ clerkUserId: { $in: people.map((p) => p.id) }, mascot: { $type: 'string' } }).select('clerkUserId mascot').lean();
+  const by = new Map(picked.map((p) => [p.clerkUserId, p.mascot!]));
+  return people.map((p) => (by.has(p.id) ? { ...p, mascot: by.get(p.id)! } : p));
+}
 
 /** Makes user text safe to use inside a RegExp (search by name/email). */
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
