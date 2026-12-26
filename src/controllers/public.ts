@@ -21,7 +21,7 @@ import { clientErrorSchema } from '../schemas/public.js';
 /** Handlers for routes/public.ts (wiring, paths and middleware live there). */
 
 const SOURCE_LABEL: Record<(typeof INQUIRY_SOURCES)[number], string> = { google: 'Google', ai: 'An AI assistant', instagram: 'Instagram', whatsapp: 'WhatsApp', referral: 'A friend or client', website: 'A website we made', other: 'Somewhere else' };
-export const SUBJECT_LABEL: Record<(typeof INQUIRY_SUBJECTS)[number], string> = { general: 'General question', website: 'Website or web app', ai: 'AI & automation', strategy: 'Strategy & consulting', partnership: 'Ongoing partnership', existing: 'Existing project or billing', other: 'Something else' };
+export const SUBJECT_LABEL: Record<(typeof INQUIRY_SUBJECTS)[number], string> = { general: 'General question', website: 'Website', ai: 'AI & automation', strategy: 'Strategy & consulting', partnership: 'Ongoing partnership', existing: 'Existing project or billing', other: 'Something else' };
 
 
 export const unsubTarget = (req: import('express').Request) => {

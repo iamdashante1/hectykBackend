@@ -5,7 +5,7 @@
     { "id": "lite", "name": "Essential", "price": 15000, "pages": 3, "blurb": "A small, simple site for a business that needs less." },
     { "id": "starter", "name": "Pure", "price": 30000, "pages": 6, "blurb": "A focused marketing site to get you online properly." },
     { "id": "growth", "name": "Momentum", "price": 55000, "pages": 12, "blurb": "A larger site with the features a growing business needs." },
-    { "id": "signature", "name": "Signature", "price": 130000, "pages": null, "blurb": "A custom web application or flagship platform." },
+    { "id": "signature", "name": "Signature", "price": 130000, "pages": null, "blurb": "A large custom website with customer accounts and payments." },
     { "id": "custom", "name": "Custom", "price": null, "pages": null, "blurb": "For anything beyond a tier, scoped around your project." }
   ],
   "growthModules": [
