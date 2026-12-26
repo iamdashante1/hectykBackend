@@ -10,13 +10,13 @@ import { sendPage } from '../lib/page.js';
 import { apiUrl, hashToken, linkTokenShape, newLinkToken, pathSignatureValid, signPath } from '../lib/tokens.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
 import { Quote, type QuoteDoc } from '../models/Quote.js';
+import { acceptProposal, proposalClosed, shownVersion } from '../services/agreements.js';
 import { bannedLink, refuseIfBanned } from '../services/bans.js';
 import { LEGAL } from '../services/legal.js';
 import { day, notify } from '../services/notify.js';
-import { notifyStaff, pushNotification } from '../services/push.js';
-import { proposalAccepted } from '../services/projectEmails.js';
-import { offerForProposal, quoteOwner, releaseHold, useHold, type Who } from '../services/offers.js';
-import { currentOf, discountLabel, ensureVersions, jmd, latestSent, mirror, priceVersion, proposalTitle, renderProposalPdf, versionsOf, type Version } from '../services/proposals.js';
+import { pushNotification } from '../services/push.js';
+import { offerForProposal, quoteOwner, type Who } from '../services/offers.js';
+import { currentOf, discountLabel, ensureVersions, jmd, mirror, priceVersion, proposalTitle, renderProposalPdf, versionsOf, type Version } from '../services/proposals.js';
 import { acceptFormSchema, staffProposalSchema, versionSchema } from '../schemas/quotes.js';
 
 /**
@@ -162,7 +162,7 @@ export const postSend: RequestHandler = async (req, res, next) => {
       data: { proposal_ref: `${q.number} v${cur.n}`, project_name: proposalTitle(q), proposal_total: jmd(cur.oneTimeTotal), currency: q.currency ?? 'JMD', proposal_expires: day(cur.validUntil), proposal_url: viewUrl, dashboard_url: viewUrl },
       dedupeKey: `proposal-${q.id}-v${cur.n}`, recipientId: account,
     });
-    await pushNotification(account, { title: `Proposal ${q.number} is ready`, url: '/portal' }, 'updates');
+    await pushNotification(account, { title: `Proposal ${q.number} is ready`, url: '/portal/agreements' }, 'updates');
     await audit(req, 'quote.send', q.id, `${q.number} version ${cur.n} sent to ${q.contact!.email}`);
     res.json({ data: { quote: q, viewUrl, email: email.status } });
   } catch (e) { next(e); }
@@ -181,9 +181,9 @@ export const getPdfLink: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
-async function sendPdf(res: Response, q: QuoteDoc, v: Version) {
+async function sendPdf(res: Response, q: QuoteDoc, v: Version, download = false) {
   const pdf = await renderProposalPdf(q, v);
-  res.status(200).type('application/pdf').set({ 'Content-Disposition': `inline; filename="${q.number}-v${v.n}.pdf"`, 'Cache-Control': 'private, no-store' }).send(pdf);
+  res.status(200).type('application/pdf').set({ 'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${q.number}-v${v.n}.pdf"`, 'Cache-Control': 'private, no-store' }).send(pdf);
 }
 
 export const getSignedPdf: RequestHandler = async (req, res, next) => {
@@ -191,11 +191,11 @@ export const getSignedPdf: RequestHandler = async (req, res, next) => {
     const n = Number(req.params.n);
     const id = String(req.params.id);
     if (!/^[a-f0-9]{24}$/i.test(id) || !Number.isInteger(n) || !pathSignatureValid(`quote-pdf:${id}:${n}`, req.query.exp, req.query.sig))
-      return sendPage(res, 404, { title: 'This link has expired', body: 'PDF links last five minutes. Open it again from the app.', tone: 'warn' });
+      return sendPage(res, 404, { title: 'This link has expired', body: 'PDF links last five minutes. Go back and open it again.', tone: 'warn' });
     const q = await Quote.findById(id);
     const v = q && versionsOf(q).find((x) => x.n === n);
     if (!q || !v) return sendPage(res, 404, { title: 'Not found', body: 'This proposal version doesn’t exist.', tone: 'warn' });
-    await sendPdf(res, q, v);
+    await sendPdf(res, q, v, req.query.download === '1');
   } catch (e) { next(e); }
 };
 
@@ -210,13 +210,11 @@ async function forToken(raw: unknown) {
   if (!q || !q.viewTokenExpiresAt || q.viewTokenExpiresAt < new Date()) return null;
   return q;
 }
-/** What the client is looking at: the version accepted, or else the newest one sent. */
-const shown = (q: QuoteDoc) => (q.acceptedVersion ? versionsOf(q).find((v) => v.n === q.acceptedVersion) : latestSent(q));
 
 export const getProposalPage: RequestHandler = async (req, res, next) => {
   try {
     const q = await forToken(req.params.token);
-    const v = q && shown(q);
+    const v = q && shownVersion(q);
     if (!q || !v) return invalidLink(res);
     const facts = [
       ...v.lines.map((l) => ({ label: `${l.name}${l.qty > 1 ? ` × ${l.qty}` : ''}`, value: `${jmd(l.lineTotal)}${l.billing === 'monthly' ? ' /mo' : ''}` })),
@@ -250,36 +248,21 @@ export const getProposalPage: RequestHandler = async (req, res, next) => {
 export const postProposalAccept: RequestHandler = async (req, res, next) => {
   try {
     const q = await forToken(req.params.token);
-    const v = q && shown(q);
+    const v = q && shownVersion(q);
     if (!q || !v) return invalidLink(res);
-    if (q.status === 'accepted' || q.status === 'converted') return sendPage(res, 200, { title: 'Already accepted', body: 'Thank you. We’ll be in touch with next steps.', link: home });
+    const closed = proposalClosed(q, v);
+    if (closed === 'already') return sendPage(res, 200, { title: 'Already accepted', body: 'Thank you. We’ll be in touch with next steps.', link: home });
     if (await bannedLink(res, quoteOwner(q))) return;
-    if (q.status !== 'proposed') return sendPage(res, 409, { title: 'This proposal isn’t open', body: `It is ${q.status}. Reply to our email if you’d like to pick it up again.`, tone: 'warn', link: home });
-    if (v.validUntil && dayIsOver(v.validUntil)) return sendPage(res, 409, { title: 'This proposal has expired', body: 'Reply to our email and we’ll refresh it.', tone: 'warn', link: home });
+    if (closed === 'not_open') return sendPage(res, 409, { title: 'This proposal isn’t open', body: `It is ${q.status}. Reply to our email if you’d like to pick it up again.`, tone: 'warn', link: home });
+    if (closed === 'expired') return sendPage(res, 409, { title: 'This proposal has expired', body: 'Reply to our email and we’ll refresh it.', tone: 'warn', link: home });
     const b = acceptFormSchema.safeParse(req.body ?? {});
     if (!b.success) return sendPage(res, 422, { title: 'Almost there', body: 'Type your full name and tick the box to accept. Use your browser’s Back button to try again.', tone: 'warn' });
 
-    // What we record has to be what they were shown: the Terms may have changed since they opened the page.
-    if (b.data.terms !== LEGAL.version) return sendPage(res, 409, { title: 'Our Terms have changed', body: 'We updated them after you opened this page. Open the proposal again to see the new version, then accept it.', tone: 'warn', link: { href: req.originalUrl, label: 'Open the proposal' } });
-    const acceptance = { termsVersion: LEGAL.version, name: b.data.typedName, ip: req.ip ?? '', userAgent: String(req.get('user-agent') ?? '').slice(0, 300), at: new Date() };
-    if (!(await useHold(v.offer?.holdId, q.id))) return sendPage(res, 409, { title: 'This price isn’t available any more', body: `The ${v.offer?.name ?? 'promo'} was already used on another proposal. Reply to our email and we’ll send you a new one.`, tone: 'warn', link: home });
-    // Atomic: only a still-proposed quote with this link can be accepted, so a double submit records once.
-    const done = await Quote.findOneAndUpdate(
-      { _id: q._id, status: 'proposed', viewTokenHash: q.viewTokenHash },
-      { $set: { status: 'accepted', acceptedVersion: v.n, acceptance }, $inc: { __v: 1 } },
-      { returnDocument: 'after' },
-    );
-    if (!done) {
-      const now = await Quote.findById(q._id).select('status').lean();
-      if (now && !['accepted', 'converted'].includes(now.status)) await releaseHold(q.id); // it was withdrawn at the same moment
-    }
-    if (!done) return sendPage(res, 200, { title: 'Already accepted', body: 'Thank you. We’ll be in touch with next steps.', link: home });
-    // The accepted version becomes the current one (a later unsent draft stays on record, unsent).
-    mirror(done, v);
-    await done.save();
-    await audit(req, 'quote.accept', done.id, `${done.number} version ${v.n} accepted online by ${b.data.typedName}, with Terms version ${LEGAL.version}`, `client:${done.contact?.email ?? 'unknown'}`);
-    await notifyStaff({ title: `Proposal ${done.number} accepted`, body: `${b.data.typedName} accepted version ${v.n} (${jmd(v.oneTimeTotal)}).`, url: `/(app)/proposal/${done.id}` });
-    await proposalAccepted(done);
+    const { outcome, quote: done } = await acceptProposal(req, q, v, { typedName: b.data.typedName }, b.data.terms);
+    if (outcome === 'terms_changed') return sendPage(res, 409, { title: 'Our Terms have changed', body: 'We updated them after you opened this page. Open the proposal again to see the new version, then accept it.', tone: 'warn', link: { href: req.originalUrl, label: 'Open the proposal' } });
+    if (outcome === 'offer_used') return sendPage(res, 409, { title: 'This price isn’t available any more', body: `The ${v.offer?.name ?? 'promo'} was already used on another proposal. Reply to our email and we’ll send you a new one.`, tone: 'warn', link: home });
+    if (outcome === 'already') return sendPage(res, 200, { title: 'Already accepted', body: 'Thank you. We’ll be in touch with next steps.', link: home });
+    if (outcome !== 'accepted') return sendPage(res, 409, { title: 'This proposal just changed', body: 'We changed it while you were reading. Open the link in our latest email to see where it stands.', tone: 'warn', link: home });
     sendPage(res, 200, { title: 'Accepted. Thank you.', body: `You accepted ${proposalTitle(done)} as ${b.data.typedName}. We’ll send the first invoice and next steps shortly.`, link: home });
   } catch (e) { next(e); }
 };
@@ -287,7 +270,7 @@ export const postProposalAccept: RequestHandler = async (req, res, next) => {
 export const getProposalPdf: RequestHandler = async (req, res, next) => {
   try {
     const q = await forToken(req.params.token);
-    const v = q && shown(q);
+    const v = q && shownVersion(q);
     if (!q || !v) return invalidLink(res);
     await sendPdf(res, q, v);
   } catch (e) { next(e); }

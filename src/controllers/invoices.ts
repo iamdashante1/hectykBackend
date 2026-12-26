@@ -1,9 +1,10 @@
 import type { RequestHandler } from 'express';
 import type { Request } from 'express';
 import { dayIsOver } from '../lib/dates.js';
-import { HttpError, notFound } from '../lib/errors.js';
+import { HttpError, forbidden, notFound } from '../lib/errors.js';
 import { ownerOf, scopeUserId } from '../lib/access.js';
 import { Invoice, Payment } from '../models/Invoice.js';
+import { Retainer } from '../models/Retainer.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
 import { audit } from '../lib/audit.js';
 import { portalLink } from '../lib/links.js';
@@ -30,6 +31,18 @@ export const getInvoices: RequestHandler = async (req, res, next) => {
     const all = req.principal!.role !== 'client' && typeof req.query.clientId !== 'string';
     const filter: Record<string, unknown> = all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(req.principal!.role === 'client' ? { status: req.principal!.ban ? 'issued' : { $ne: 'draft' } } : {}) };
     res.json({ data: await Invoice.find(filter).sort({ createdAt: -1 }).limit(200) });
+  } catch (e) { next(e); }
+};
+
+/** The client's own monthly plans, for their Invoices page. One we haven't switched on yet is still our draft. Staff use /api/staff/retainers. */
+export const getPlans: RequestHandler = async (req, res, next) => {
+  try {
+    if (req.principal!.role !== 'client') throw forbidden('This is the client’s side');
+    const plans = await Retainer.find({ clientId: ownerOf(req), $or: [{ status: 'active' }, { status: 'paused', lastPeriod: { $exists: true } }] }).sort({ createdAt: 1 }).limit(20);
+    res.json({ data: plans.map((p) => ({
+      _id: p.id, title: p.title, status: p.status, currency: p.currency, monthlyTotal: p.lines.reduce((s, l) => s + l.quantity * l.unitAmount, 0), nextInvoiceAt: p.nextRunAt ?? undefined,
+      lines: p.lines.map((l) => ({ description: l.description, quantity: l.quantity, unitAmount: l.unitAmount })),
+    })) });
   } catch (e) { next(e); }
 };
 

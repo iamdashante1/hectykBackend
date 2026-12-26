@@ -6,6 +6,7 @@ import { notForStaff } from '../services/staffAccounts.js';
 export const invoicesRouter = Router();
 invoicesRouter.use(requireAuth, ownerOrStaff);
 invoicesRouter.get('/', c.getInvoices);
+invoicesRouter.get('/plans', c.getPlans); // before /:id
 invoicesRouter.get('/:id', c.getById);
 invoicesRouter.post('/', requireRole('admin', 'team'), notForStaff, c.postInvoices);
 invoicesRouter.patch('/:id', requireRole('admin', 'team'), c.patchById);

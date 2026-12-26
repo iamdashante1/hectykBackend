@@ -79,6 +79,7 @@ const contractSchema = new Schema(
       ip: String,
       userAgent: { type: String, maxlength: 300 },
       at: Date,
+      by: String, // the account, when it was signed in the portal
       documentHash: String,
     },
   },

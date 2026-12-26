@@ -110,3 +110,23 @@ describe('a custom project', () => {
     expect((await request(app).post('/api/quotes').send(ask)).body.error.code).toBe('empty_quote');
   });
 });
+
+describe('needs that decide the package', () => {
+  const send = (tierId: string, answers: object, extra: object = {}) => request(app).post('/api/quotes').set(alice).send({ tierId, items: [], name: 'Alice', email: 'alice@example.com', consent: true, answers, catalogVersion: version, ...extra });
+
+  it.each(['accounts', 'payments'])('won’t take a request for %s on a package that can’t do it', async (need) => {
+    for (const tierId of ['lite', 'starter', 'growth']) {
+      const r = await send(tierId, { pages: 3, [need]: true });
+      expect(r.status).toBe(422); expect(r.body.error.code).toBe('tier_too_small');
+    }
+    expect((await send('signature', { pages: 3, [need]: true })).status).toBe(201);
+  });
+
+  it('suggests one package for a shop with bookings, and takes exactly what it suggested', async () => {
+    const answers = { pages: 6, store: true, booking: 'embed' };
+    const s = (await request(app).post('/api/configurator/recommend').set(alice).send({ answers }).expect(200)).body.data;
+    expect(s).toMatchObject({ tierId: 'growth', growthModule: 'store' });
+    const r = await send(s.tierId, answers, { items: [{ id: 'booking', qty: 1 }], growthModule: 'store' });
+    expect(r.status).toBe(201); expect(r.body.data).toMatchObject({ oneTimeTotal: 58500, estimateKind: 'from' });
+  });
+});

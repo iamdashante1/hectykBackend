@@ -97,7 +97,7 @@ async function banned(p: Principal): Promise<Principal['ban'] | null> {
 }
 /** All a banned person can do: hear that they are, and (the owner) read what they owe. Anything not named here is refused. */
 const openWhenBanned = (req: Parameters<RequestHandler>[0], p: Principal) =>
-  req.method === 'GET' && ((req.baseUrl === '/api/me' && req.path === '/') || (req.baseUrl === '/api/invoices' && !p.ownerId));
+  req.method === 'GET' && ((req.baseUrl === '/api/me' && req.path === '/') || (req.baseUrl === '/api/invoices' && req.path !== '/plans' && !p.ownerId));
 const suspended = () => new HttpError(403, 'account_banned', 'This account is suspended');
 
 /**

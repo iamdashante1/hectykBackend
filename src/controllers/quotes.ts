@@ -1,11 +1,10 @@
-import type { Request, RequestHandler } from 'express';
+import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { catalog, priceQuote } from '../catalog/index.js';
 import { checkFit, quoteTriggers } from '../catalog/recommend.js';
 import { HttpError, notFound, unauthorized } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { idParam, isStaff, ownerOf } from '../lib/access.js';
-import { canSeeInvoices } from '../middleware/auth.js';
 import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
 import { Retainer } from '../models/Retainer.js';
@@ -17,6 +16,8 @@ import { notify } from '../services/notify.js';
 import { pushNotification } from '../services/push.js';
 import { teamAddress } from '../services/email.js';
 import { audit } from '../lib/audit.js';
+import { clientQuote } from '../services/agreements.js';
+import { known, visibleQuotes } from './agreements.js';
 import { notifyStaff } from '../services/push.js';
 import { proposalAccepted } from '../services/projectEmails.js';
 import { requestSchema } from '../schemas/quotes.js';
@@ -88,21 +89,20 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
-/** A client's quotes: the account's, or only their own for a member who can't see its prices. */
-const visible = (req: Request) => ({ clerkUserId: ownerOf(req), ...(canSeeInvoices(req.principal) ? {} : { openedBy: req.principal!.clerkUserId }) });
-// Clients see quotes tied to their account; staff see all.
+// Clients see quotes tied to their account, never our drafts (services/agreements.ts); staff see all.
 export const getQuotes: RequestHandler = async (req, res, next) => {
   try {
-    const filter: Record<string, unknown> = isStaff(req) ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : visible(req);
-    res.json({ data: await Quote.find(filter).sort({ createdAt: -1 }).limit(100) });
+    const filter: Record<string, unknown> = isStaff(req) ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : visibleQuotes(req);
+    const all = await Quote.find(filter).sort({ createdAt: -1 }).limit(100);
+    res.json({ data: isStaff(req) ? all : all.filter(known).map((q) => clientQuote(q, req.principal!.orgRole !== 'member')) });
   } catch (e) { next(e); }
 };
 
 export const getById: RequestHandler = async (req, res, next) => {
   try {
-    const q = await Quote.findOne({ _id: idParam(req), ...(isStaff(req) ? {} : visible(req)) });
-    if (!q) throw notFound('Quote');
-    res.json({ data: q });
+    const q = await Quote.findOne({ _id: idParam(req), ...(isStaff(req) ? {} : visibleQuotes(req)) });
+    if (!q || (!isStaff(req) && !known(q))) throw notFound('Quote');
+    res.json({ data: isStaff(req) ? q : clientQuote(q, req.principal!.orgRole !== 'member') });
   } catch (e) { next(e); }
 };
 
@@ -127,7 +127,7 @@ export const patchByIdStatus: RequestHandler = async (req, res, next) => {
       throw e;
     }
     if (status === 'declined') await releaseHold(q.id);
-    await pushNotification(quoteOwner(q).account ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal' }, 'updates');
+    await pushNotification(quoteOwner(q).account ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal/agreements' }, 'updates');
     if (status === 'accepted') await proposalAccepted(q);
     await audit(req, 'quote.status', q.id, `${q.number} marked ${status}`);
     res.json({ data: q });

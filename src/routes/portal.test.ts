@@ -74,10 +74,11 @@ describe('quotes', () => {
   });
   it('shows a client only their own quotes, and staff all of them', async () => {
     const mine = (await request(app).post('/api/quotes').set(alice).send({ ...ask, tierId: 'growth' })).body.data.id;
-    await request(app).post('/api/quotes').set(bob).send({ ...ask, email: 'bob@example.com', tierId: 'growth' });
+    const his = (await request(app).post('/api/quotes').set(bob).send({ ...ask, email: 'bob@example.com', tierId: 'growth' })).body.data.id;
     expect((await request(app).get(`/api/quotes/${mine}`).set(alice)).status).toBe(200);
     expect((await request(app).get(`/api/quotes/${mine}`).set(bob)).status).toBe(404);
-    expect((await request(app).get('/api/quotes').set(alice)).body.data.every((q: any) => q.clerkUserId === 'user_alice')).toBe(true);
+    const ids = (await request(app).get('/api/quotes').set(alice)).body.data.map((q: any) => q._id);
+    expect(ids).toContain(mine); expect(ids).not.toContain(his);
     expect((await request(app).get('/api/quotes').set(staff)).body.data.length).toBeGreaterThanOrEqual(2);
   });
   it('enforces status transitions and staff-only changes', async () => {

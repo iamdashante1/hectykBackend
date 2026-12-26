@@ -7,10 +7,11 @@ import { sendPage } from '../lib/page.js';
 import { apiUrl, hashToken, linkTokenShape, newLinkToken } from '../lib/tokens.js';
 import { Contract } from '../models/Admin.js';
 import { FileAsset } from '../models/FileAsset.js';
+import { signContract } from '../services/agreements.js';
 import { bannedLink, refuseIfBanned } from '../services/bans.js';
 import { hashStoredFile, privateFileUrl } from '../services/fileBytes.js';
 import { day, notify } from '../services/notify.js';
-import { notifyStaff } from '../services/push.js';
+import { pushNotification } from '../services/push.js';
 import { sendForSignatureBody, signFormBody } from '../schemas/signing.js';
 
 /**
@@ -56,7 +57,9 @@ export const postContractSend: RequestHandler = async (req, res, next) => {
     c.status = 'sent';
     c.sentAt = new Date();
     c.viewedAt = undefined;
-    res.json(await issueLink(req, c, 'sent'));
+    const out = await issueLink(req, c, 'sent');
+    await pushNotification(c.clientId, { title: `“${c.title}” is ready to sign`.slice(0, 200), url: '/portal/agreements' });
+    res.json(out);
   } catch (e) { next(e); }
 };
 
@@ -114,36 +117,11 @@ export const postSign: RequestHandler = async (req, res, next) => {
     if (await bannedLink(res, { account: c.clientId, email: c.signer?.email })) return;
     const b = signFormBody.safeParse(req.body ?? {});
     if (!b.success) return sendPage(res, 422, { title: 'Almost there', body: 'Type your full name and tick the box to sign. Use your browser’s Back button to try again.', tone: 'warn' });
-    const f = c.fileId ? await FileAsset.findById(c.fileId).catch(() => null) : null;
-    // The file they're signing must be the one we sent: same bytes, same hash.
-    const now = f ? await hashStoredFile(f).catch(() => null) : null;
-    if (!now) return sendPage(res, 503, { title: 'We couldn’t check the document', body: 'Nothing was signed. Please try again in a few minutes.', tone: 'warn' });
-    if (now !== c.documentHash) {
-      const person = c.signer?.name ?? 'The client';
-      await audit(req, 'contract.mismatch', c.id, `${person} couldn’t sign "${c.title}": the file isn’t the one that was sent`, `client:${c.signer?.email ?? 'unknown'}`);
-      await notifyStaff({ title: 'A contract can’t be signed', body: `${person} tried to sign “${c.title}”, but the file changed after it was sent. Send it again.`, url: `/(app)/contract/${c.id}` });
-      return sendPage(res, 409, { title: 'This contract changed', body: 'The document is different from the one we sent, so it can’t be signed from this link. We’ve been told and will send you the current version.', tone: 'warn', link: home });
-    }
-
-    const at = new Date();
-    const signature = { typedName: b.data.typedName, ip: req.ip ?? '', userAgent: String(req.get('user-agent') ?? '').slice(0, 300), at, documentHash: now };
-    // Atomic: only a still-sent contract with this exact token can become signed, so a double submit records once.
-    const done = await Contract.findOneAndUpdate(
-      { _id: c._id, status: 'sent', signTokenHash: c.signTokenHash },
-      { $set: { status: 'signed', signedAt: at, signature }, $unset: { signTokenHash: 1, signTokenExpiresAt: 1 } },
-      { returnDocument: 'after' },
-    );
-    if (!done) return sendPage(res, 200, { title: 'Already signed', body: `“${c.title}” has been signed.`, link: home });
-
-    const who = done.signer?.email ?? 'unknown';
-    await audit(req, 'contract.sign', done.id, `Contract "${done.title}" signed online by ${b.data.typedName} (${who})`, `client:${who}`);
-    await notifyStaff({ title: 'Contract signed', body: `${b.data.typedName} signed “${done.title}”.`, url: `/(app)/contract/${done.id}` });
-    if (done.signer?.email)
-      await notify({
-        to: done.signer.email, template: 'contract-signed',
-        data: { client_name: done.signer.name ?? b.data.typedName, contract_title: done.title, signed_name: b.data.typedName, signed_at: day(at), document_hash: now },
-        dedupeKey: `contract-signed-${done.id}`,
-      });
-    sendPage(res, 200, { title: 'Signed. Thank you.', body: `You signed “${done.title}” as ${b.data.typedName}. We’ve emailed you a confirmation.`, note: `Document fingerprint (sha256): ${short(now)}`, link: home });
+    const { outcome, contract: done } = await signContract(req, c, { typedName: b.data.typedName });
+    if (outcome === 'unreadable') return sendPage(res, 503, { title: 'We couldn’t check the document', body: 'Nothing was signed. Please try again in a few minutes.', tone: 'warn' });
+    if (outcome === 'document_changed') return sendPage(res, 409, { title: 'This contract changed', body: 'The document is different from the one we sent, so it can’t be signed from this link. We’ve been told and will send you the current version.', tone: 'warn', link: home });
+    if (outcome === 'already') return sendPage(res, 200, { title: 'Already signed', body: `“${c.title}” has been signed.`, link: home });
+    if (outcome !== 'signed') return invalidLink(res);
+    sendPage(res, 200, { title: 'Signed. Thank you.', body: `You signed “${done.title}” as ${b.data.typedName}. We’ve emailed you a confirmation.`, note: `Document fingerprint (sha256): ${short(done.signature?.documentHash)}`, link: home });
   } catch (e) { next(e); }
 };

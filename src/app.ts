@@ -10,6 +10,7 @@ import { alertOnError } from './middleware/alertOnError.js';
 import { requestLog } from './lib/logger.js';
 import { authenticate, clerkConfigured } from './middleware/auth.js';
 import { adminRouter, devicesRouter, tasksRouter } from './routes/admin.js';
+import { agreementsRouter } from './routes/agreements.js';
 import { approvalsRouter } from './routes/approvals.js';
 import { configuratorRouter } from './routes/configurator.js';
 import { filesRouter } from './routes/files.js';
@@ -59,6 +60,7 @@ export function createApp() {
   app.use('/api/preferences', preferencesRouter);
   app.use('/api/legal', legalRouter);
   app.use('/api/approvals', approvalsRouter);
+  app.use('/api/agreements', agreementsRouter);
   app.use('/api/testimonials', testimonialsRouter);
   app.use('/api/support', supportRouter);
   app.use('/api/notifications', notificationsRouter);
