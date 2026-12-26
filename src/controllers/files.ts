@@ -7,6 +7,7 @@ import { canSeeProject, limitedProjects, ownerOf } from '../lib/access.js';
 import { Contract } from '../models/Admin.js';
 import { Project } from '../models/Work.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
+import { removedIds } from '../services/projectRemoval.js';
 import { teamEvent } from '../services/teamEvents.js';
 import { FileAsset } from '../models/FileAsset.js';
 import { cloudinary, clientFolder } from '../services/cloudinary.js';
@@ -57,6 +58,7 @@ export const postFiles: RequestHandler = async (req, res, next) => {
       throw new HttpError(413, 'too_large', 'File too large');
     }
     if (b.projectId && !canSeeProject(req, b.projectId)) throw new HttpError(403, 'forbidden', 'You don’t have access to that project');
+    if (b.projectId && (await removedIds(owner)).includes(b.projectId)) throw new HttpError(409, 'removed', 'That project was removed, so nothing can be added to it');
     const doc = await FileAsset.create({ clerkUserId: owner, uploadedBy: req.principal!.clerkUserId, projectId: b.projectId, name: b.name, publicId: b.publicId, resourceType: b.resourceType, format: asset.format, bytes: asset.bytes });
     await teamEvent(req, owner, { kind: 'file', summary: `Uploaded ${doc.name}`, projectId: b.projectId, url: '/portal/files' });
     res.status(201).json({ data: doc });

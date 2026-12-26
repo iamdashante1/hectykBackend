@@ -61,7 +61,7 @@ const unknown = () => new HttpError(404, 'unknown_project', 'We couldn’t find 
 /** Links the client behind a project ID to an account and moves their records. Every refusal reads the same, so it gives nothing away. */
 export async function claimProject(typed: string, account: string) {
   const code = readCode(typed);
-  const p = code && await Project.findOne({ code, status: { $ne: 'pitch' } }).select('name clerkUserId').lean();
+  const p = code && await Project.findOne({ code, status: { $ne: 'pitch' }, removedAt: null }).select('name clerkUserId').lean();
   if (!p) throw unknown();
   // Already theirs, perhaps from a try that was cut off: finish moving whatever is left.
   if (p.clerkUserId === account) {

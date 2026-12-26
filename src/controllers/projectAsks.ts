@@ -11,6 +11,7 @@ import { ASK_KINDS, DeliveryItem, PROJECT_STATUSES, Project } from '../models/Wo
 import { contactEmail } from '../services/clients.js';
 import { projectStatusChanged } from '../services/clientUpdates.js';
 import { describeUsers } from '../services/identity.js';
+import { mustBeOpen } from '../services/projectRemoval.js';
 import { day, notify } from '../services/notify.js';
 import { notifyStaff, pushNotification } from '../services/push.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
@@ -38,13 +39,13 @@ const answerBody = z.discriminatedUnion('decision', [
 ]);
 
 /** The account's owner, or a team admin they chose: the same people who approve designs. */
-async function clientsProject(req: Request) {
-  const p = await Project.findOne({ _id: idParam(req), clerkUserId: ownerOf(req), status: { $ne: 'pitch' } });
+export async function clientsProject(req: Request) {
+  const p = await Project.findOne({ _id: idParam(req), clerkUserId: ownerOf(req), status: { $ne: 'pitch' }, removedAt: null });
   if (!p || isStaff(req) || !canSeeProject(req, p.id)) throw notFound('Project');
   if (req.principal!.orgRole === 'member' && !req.principal!.teamAdmin) throw forbidden('Only the account owner or a team admin can do this');
   return p;
 }
-const shown = <T extends { code?: string | null }>(p: T) => { p.code = undefined; return p; }; // the ID is for staff to pass on
+export const shown = <T extends { code?: string | null }>(p: T) => { p.code = undefined; return p; }; // the ID is for staff to pass on
 const after = { returnDocument: 'after' as const };
 
 /** Everyone on the account hears about it, except the person who did it. */
@@ -128,7 +129,7 @@ export const deleteAsk: RequestHandler = async (req, res, next) => {
 /** What is still open around a project, to settle by hand when it is cancelled. Invoices belong to the client, not to one project. */
 export const getOpenWork: RequestHandler = async (req, res, next) => {
   try {
-    const p = await Project.findById(idParam(req)).select('clerkUserId').lean();
+    const p = await Project.findOne({ _id: idParam(req), purgeStartedAt: null }).select('clerkUserId').lean();
     if (!p) throw notFound('Project');
     const [invoices, plans, addons] = await Promise.all([
       Invoice.find({ clerkUserId: p.clerkUserId, status: { $in: ['draft', 'issued'] } }).select('number status total currency').sort({ createdAt: -1 }).limit(20).lean(),
@@ -144,8 +145,7 @@ const GONE = () => new HttpError(409, 'changed', 'This request just changed or w
 export const postAnswer: RequestHandler = async (req, res, next) => {
   try {
     const b = answerBody.parse(req.body);
-    const p = await Project.findById(idParam(req));
-    if (!p) throw notFound('Project');
+    const p = mustBeOpen(await Project.findById(idParam(req)));
     if (!p.ask || String((p.ask as unknown as { _id: unknown })._id) !== b.askId) throw GONE();
     const { kind, reason } = p.ask, from = p.status, match: Record<string, unknown> = { _id: p._id, 'ask._id': b.askId };
 
@@ -182,8 +182,7 @@ export const postAnswer: RequestHandler = async (req, res, next) => {
 export const postCancel: RequestHandler = async (req, res, next) => {
   try {
     const { reason } = z.object({ reason: words(1000).min(3) }).strict().parse(req.body);
-    const p = await Project.findById(idParam(req));
-    if (!p) throw notFound('Project');
+    const p = mustBeOpen(await Project.findById(idParam(req)));
     if (p.status === 'requested' || !ALLOWED.cancel.includes(p.status)) throw new HttpError(409, 'invalid_state', p.status === 'requested' ? 'Turn the request down instead.' : NOT_NOW.cancel);
     const done = await cancel({ _id: p._id }, p.status, reason);
     if (!done) throw new HttpError(409, 'changed', 'This project just changed. Open it again first.');

@@ -20,6 +20,7 @@ import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../s
 import { milestones, preferencesSchema, projectCreateSchema, projectRequestSchema } from '../schemas/projects.js';
 import { tasksFollow } from '../services/milestoneTasks.js';
 import { claimProject, ensureCodes, tellStaffJoined } from '../services/projectClaims.js';
+import { mustBeOpen, removedIds } from '../services/projectRemoval.js';
 import { recordEngagement } from '../services/offers.js';
 import { ownerOnly } from './team.js';
 import { ALLOWED, WORKING } from './projectAsks.js';
@@ -34,7 +35,8 @@ export const getProjects: RequestHandler = async (req, res, next) => {
     // A pitch is the team's draft, not the client's project yet: clients never see one.
     // A member the owner limited to some projects sees only those.
     const only = limitedProjects(req);
-    const rows = await Project.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : { status: { $ne: 'pitch' } }), ...(only ? { _id: { $in: only } } : {}) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(200).select(isStaff(req) ? '' : '-code');
+    // Removed projects have their own list (GET /removed). One the client took off their list is marked, so they can put it back.
+    const rows = await Project.find({ removedAt: null, ...(all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : { status: { $ne: 'pitch' } }), ...(only ? { _id: { $in: only } } : {}) }) } as Record<string, unknown>).sort({ createdAt: -1 }).limit(200).select(isStaff(req) ? '' : '-code');
     res.json({ data: isStaff(req) ? await ensureCodes(rows) : rows });
   } catch (e) { next(e); }
 };
@@ -42,7 +44,7 @@ export const getProjects: RequestHandler = async (req, res, next) => {
 export const getById: RequestHandler = async (req, res, next) => {
   try {
     const p = await Project.findById(idParam(req));
-    if (!p || (!isStaff(req) && (p.clerkUserId !== ownerOf(req) || p.status === 'pitch' || !canSeeProject(req, p.id)))) throw notFound('Project');
+    if (!p || p.purgeStartedAt || (!isStaff(req) && (p.removedAt || p.clerkUserId !== ownerOf(req) || p.status === 'pitch' || !canSeeProject(req, p.id)))) throw notFound('Project');
     if (isStaff(req)) await ensureCodes([p]); else p.code = undefined; // the ID is for staff to pass on
     res.json({ data: p });
   } catch (e) { next(e); }
@@ -121,18 +123,17 @@ export const postProjects: RequestHandler = async (req, res, next) => {
 export const patchById: RequestHandler = async (req, res, next) => {
   try {
     const b = z.object({ status: z.enum(PROJECT_STATUSES).exclude(['cancelled']).optional(), milestones: milestones.optional() }).parse(req.body);
-    const p = await Project.findById(idParam(req));
-    if (!p) throw notFound('Project');
+    const p = mustBeOpen(await Project.findById(idParam(req)));
     const before = p.status;
     const beforeMilestones = p.milestones.map((m) => ({ title: m.title, done: m.done }));
     if (b.status) p.status = b.status;
     if (b.status === 'launched' && before !== 'launched' && !p.addedFinished && !p.reviewAsk) p.set('reviewAsk', { since: new Date() });
     if (b.status && b.status !== before) {
       p.pausedFrom = b.status === 'paused' && WORKING.includes(before) ? before : undefined;
-      if (before === 'cancelled') p.set({ cancelledFrom: undefined, cancelledAt: undefined, cancelReason: undefined }); // opened again
+      if (before === 'cancelled') p.set({ cancelledFrom: undefined, cancelledAt: undefined, cancelReason: undefined, clientHiddenAt: undefined, restoredAt: undefined }); // opened again
       if (p.ask && !ALLOWED[p.ask.kind].includes(b.status)) p.set('ask', undefined); // e.g. asked to pause, and now it is
-      p.$where = { status: before }; // the client may have cancelled it a moment ago
     }
+    p.$where = { removedAt: null, ...(b.status && b.status !== before ? { status: before } : {}) }; // it may have been cancelled or removed a moment ago
     if (b.milestones) p.set('milestones', b.milestones);
     await p.save().catch((e: unknown) => { throw e instanceof mongoose.Error.DocumentNotFoundError ? new HttpError(409, 'changed', 'This project just changed. Open it again first.') : e; });
     if (b.milestones) await tasksFollow(p.id, beforeMilestones.map((m) => m.title), b.milestones.map((m) => m.title));
@@ -146,8 +147,8 @@ export const patchById: RequestHandler = async (req, res, next) => {
 export const getDelivery: RequestHandler = async (req, res, next) => {
   try {
     const all = isStaff(req) && typeof req.query.clientId !== 'string';
-    const only = limitedProjects(req);
-    res.json({ data: await DeliveryItem.find((all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(only ? { projectId: { $in: only } } : {}) }) as Record<string, unknown>).sort({ createdAt: -1 }).limit(300) });
+    const only = limitedProjects(req), gone = await removedIds(all ? undefined : scopeUserId(req));
+    res.json({ data: await DeliveryItem.find({ ...(all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req) }), projectId: { $nin: gone, ...(only ? { $in: only } : {}) } } as Record<string, unknown>).sort({ createdAt: -1 }).limit(300) });
   } catch (e) { next(e); }
 };
 
@@ -164,6 +165,7 @@ export const patchDeliveryById: RequestHandler = async (req, res, next) => {
     const b = z.object({ status: z.enum(DELIVERY_STATUSES), note: z.string().trim().max(1000).optional() }).parse(req.body);
     const d = await DeliveryItem.findById(idParam(req));
     if (!d) throw notFound('Delivery item');
+    if (d.projectId && (await removedIds(d.clerkUserId)).includes(String(d.projectId))) throw new HttpError(409, 'removed', 'This project was removed. Restore it first.');
     const beforeStatus = d.status;
     d.status = b.status;
     if (b.note !== undefined) d.note = b.note;

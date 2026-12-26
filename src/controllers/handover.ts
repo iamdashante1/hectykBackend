@@ -6,22 +6,23 @@ import { canSeeProject, isStaff, limitedProjects, ownerOf, scopeUserId } from '.
 import { Handover } from '../models/Handover.js';
 import { Project } from '../models/Work.js';
 import { handoverPublished } from '../services/clientUpdates.js';
+import { mustBeOpen, removedIds } from '../services/projectRemoval.js';
 import { putSchema } from '../schemas/handover.js';
 
 /** Handlers for routes/handover.ts (wiring, paths and middleware live there). */
 export const getHandover: RequestHandler = async (req, res, next) => {
   try {
     const all = isStaff(req) && typeof req.query.clientId !== 'string'; // staff see every project's handover
-    const only = limitedProjects(req);
-    res.json({ data: await Handover.find(all ? {} : { clerkUserId: scopeUserId(req), ...(only ? { projectId: { $in: only } } : {}) }).limit(200) });
+    const only = limitedProjects(req), gone = await removedIds(all ? undefined : scopeUserId(req));
+    res.json({ data: await Handover.find({ ...(all ? {} : { clerkUserId: scopeUserId(req) }), projectId: { $nin: gone, ...(only ? { $in: only } : {}) } }).limit(200) });
   } catch (e) { next(e); }
 };
 
 /** One project's handover, or null while there is none. */
 export const getByProjectId: RequestHandler = async (req, res, next) => {
   try {
-    const p = await Project.findById(req.params.projectId).select('clerkUserId status').lean().catch(() => null);
-    if (!p || (!isStaff(req) && (p.clerkUserId !== ownerOf(req) || p.status === 'pitch' || !canSeeProject(req, String(p._id))))) throw notFound('Project');
+    const p = await Project.findById(req.params.projectId).select('clerkUserId status removedAt purgeStartedAt').lean().catch(() => null);
+    if (!p || p.purgeStartedAt || (!isStaff(req) && (p.removedAt || p.clerkUserId !== ownerOf(req) || p.status === 'pitch' || !canSeeProject(req, String(p._id))))) throw notFound('Project');
     res.json({ data: await Handover.findOne({ projectId: String(p._id) }) });
   } catch (e) { next(e); }
 };
@@ -31,8 +32,7 @@ const changed = () => new HttpError(409, 'changed', 'This handover was changed s
 export const putByProjectId: RequestHandler = async (req, res, next) => {
   try {
     const { updatedAt, ...b } = putSchema.parse(req.body);
-    const project = await Project.findById(req.params.projectId).catch(() => null);
-    if (!project) throw notFound('Project');
+    const project = mustBeOpen(await Project.findById(req.params.projectId).catch(() => null));
     const prior = await Handover.findOne({ projectId: project.id }).select('liveUrl updatedAt').lean();
     // The client may have ticked something, or a colleague saved, since this copy was opened. Saving it would undo that.
     if (updatedAt !== undefined && (prior?.updatedAt?.getTime() ?? null) !== (updatedAt?.getTime() ?? null)) throw changed();
@@ -53,7 +53,7 @@ export const patchByProjectIdChecklistByIndex: RequestHandler = async (req, res,
     const { done, title } = z.object({ done: z.boolean(), title: z.string().max(200).optional() }).parse(req.body);
     let i = Number(req.params.index);
     const h = await Handover.findOne({ projectId: req.params.projectId, clerkUserId: ownerOf(req) });
-    if (!h || !canSeeProject(req, h.projectId) || !Number.isInteger(i)) throw notFound('Checklist item');
+    if (!h || !canSeeProject(req, h.projectId) || (await removedIds(ownerOf(req))).includes(h.projectId) || !Number.isInteger(i)) throw notFound('Checklist item');
     if (title !== undefined && h.checklist[i]?.title !== title) {
       i = h.checklist.findIndex((c) => c.title === title);
       if (i < 0) throw new HttpError(409, 'changed', 'The checklist has changed. Refresh to see it.');

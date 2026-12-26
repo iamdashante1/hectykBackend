@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/projects.js';
 import * as asks from '../controllers/projectAsks.js';
+import * as removal from '../controllers/projectRemoval.js';
 import * as mail from '../controllers/projectEmails.js';
 import { whenOn } from '../services/flags.js';
 import { clientsOnly, notForStaff } from '../services/staffAccounts.js';
@@ -24,9 +25,15 @@ projectsRouter.use(requireAuth);
 projectsRouter.get('/', c.getProjects);
 projectsRouter.post('/requests', clientsOnly, whenOn('project-requests'), c.postProjectRequest); // a client's own brief
 projectsRouter.post('/claim', clientsOnly, claimLimit, c.postProjectClaim); // signed up later: brings over work we already had for them
+projectsRouter.get('/removed', requireRole('admin', 'team'), removal.getRemoved); // before /:id
 projectsRouter.get('/:id', c.getById);
 projectsRouter.post('/:id/ask', clientsOnly, askLimit, asks.postAsk); // the client asks to cancel, pause or resume
 projectsRouter.delete('/:id/ask', clientsOnly, asks.deleteAsk);
+projectsRouter.post('/:id/hide', clientsOnly, removal.postHide); // the client's own list only
+projectsRouter.delete('/:id/hide', clientsOnly, removal.deleteHide);
+projectsRouter.get('/:id/holds', requireRole('admin', 'team'), removal.getHolds);
+projectsRouter.post('/:id/remove', requireRole('admin', 'team'), removal.postRemove);
+projectsRouter.post('/:id/restore', requireRole('admin', 'team'), removal.postRestore);
 projectsRouter.get('/:id/open-work', requireRole('admin', 'team'), asks.getOpenWork);
 projectsRouter.post('/:id/ask/answer', requireRole('admin', 'team'), asks.postAnswer);
 projectsRouter.post('/:id/cancel', requireRole('admin', 'team'), asks.postCancel);

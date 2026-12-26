@@ -3,6 +3,9 @@ import { Schema, model } from 'mongoose';
 export const DELIVERY_STATUSES = ['awaiting_info', 'scheduled', 'in_progress', 'awaiting_approval', 'delivered', 'blocked'] as const;
 
 export const PROJECT_STATUSES = ['requested', 'pitch', 'onboarding', 'design', 'build', 'review', 'launched', 'paused', 'declined', 'cancelled'] as const;
+/** A cancelled project is removed this long after, and can then be restored this long before it is deleted. */
+export const REMOVE_AFTER_DAYS = 90;
+export const RESTORE_DAYS = 30;
 export const ASK_KINDS = ['cancel', 'pause', 'resume'] as const;
 
 const milestoneSchema = new Schema({ title: { type: String, required: true, trim: true, maxlength: 200 }, done: { type: Boolean, default: false } }, { _id: false });
@@ -29,6 +32,13 @@ const projectSchema = new Schema(
     cancelledFrom: { type: String, enum: PROJECT_STATUSES }, // 'requested': a brief taken back before any work
     cancelledAt: Date,
     cancelReason: { type: String, maxlength: 2000 },
+    // Taking a cancelled project off the lists (services/projectRemoval.ts).
+    clientHiddenAt: Date, // the client took it off their own list; nothing else changes
+    removedAt: Date, // off every list, and deleted RESTORE_DAYS later
+    removedBy: { type: String, enum: ['staff', 'auto'] },
+    restoredAt: Date, // staff put it back: the wait before automatic removal starts again from here
+    purgeStartedAt: Date, // being deleted, or deleted: from here it doesn't exist for anyone
+    purgedAt: Date, // only its name, client and dates are left
     // Set when it launches: the portal then asks for a review, twice at most (controllers/testimonials.ts).
     reviewAsk: {
       type: new Schema({ since: { type: Date, required: true }, closed: { type: Number, default: 0 }, closedAt: Date }, { _id: false }),
@@ -46,6 +56,14 @@ const projectSchema = new Schema(
 );
 projectSchema.index({ clerkUserId: 1, createdAt: -1 }); // a client's project list
 projectSchema.index({ status: 1, createdAt: -1 }); // staff queues by status
+projectSchema.index({ removedAt: 1 }, { sparse: true }); // jobs/projectRemovals.ts, and leaving removed ones out of lists
+const plus = (d: Date, days: number) => new Date(d.getTime() + days * 864e5);
+/** When the job removes it, if nothing is unsettled then. */
+projectSchema.virtual('removesAt').get(function () {
+  return this.status === 'cancelled' && this.cancelledAt && !this.removedAt ? plus(this.restoredAt && this.restoredAt > this.cancelledAt ? this.restoredAt : this.cancelledAt, REMOVE_AFTER_DAYS) : undefined;
+});
+projectSchema.virtual('deletesAt').get(function () { return this.removedAt ? plus(this.removedAt, RESTORE_DAYS) : undefined; });
+projectSchema.set('toJSON', { virtuals: { pathsToSkip: ['id'] } as never });
 export const Project = model('Project', projectSchema);
 
 // A purchased add-on becomes a delivery obligation the team has to work through, not just a line on an invoice.
