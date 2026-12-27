@@ -78,6 +78,9 @@ export function mirror(q: QuoteDoc, v: Version) {
   q.upkeep = v.upkeep ?? undefined;
 }
 
+/** How long an offer stands when nobody picked a date. */
+export const inThirtyDays = () => new Date(Date.now() + 30 * 864e5);
+
 export const jmd = (n: number) => `$${n.toLocaleString('en-US')}`;
 export const proposalTitle = (q: QuoteDoc) => q.title || `${catalog.tiers.find((t) => t.id === q.tierId)?.name ?? 'Website'} for ${q.contact?.name ?? 'you'}`;
 

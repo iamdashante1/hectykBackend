@@ -8,7 +8,7 @@ import { HttpError, forbidden, notFound } from '../lib/errors.js';
 import { sendPage } from '../lib/page.js';
 import { hashToken, linkTokenShape } from '../lib/tokens.js';
 import { Approval, type ApprovalDoc } from '../models/Approval.js';
-import { Project } from '../models/Work.js';
+import { CLIENT_SEES, Project } from '../models/Work.js';
 import { bannedLink } from '../services/bans.js';
 import { describeUsers } from '../services/identity.js';
 import { day } from '../services/notify.js';
@@ -45,7 +45,7 @@ export const getApprovals: RequestHandler = async (req, res, next) => {
     else {
       // The same projects this person sees in the portal: never a pitch, and only theirs when the owner limited them.
       const only = limitedProjects(req);
-      const mine = (await Project.find({ clerkUserId: ownerOf(req), status: { $ne: 'pitch' }, removedAt: null, ...(only ? { _id: { $in: only } } : {}) }).select('_id').lean()).map((p) => String(p._id));
+      const mine = (await Project.find({ clerkUserId: ownerOf(req), ...CLIENT_SEES, removedAt: null, ...(only ? { _id: { $in: only } } : {}) }).select('_id').lean()).map((p) => String(p._id));
       Object.assign(filter, { clerkUserId: ownerOf(req), projectId: { $in: q.projectId ? mine.filter((id) => id === q.projectId) : mine } });
     }
     const rows = await Approval.find(filter).sort({ createdAt: -1 }).limit(100);
@@ -74,7 +74,7 @@ export const postAnswer: RequestHandler = async (req, res, next) => {
   try {
     const d = answerSchema.parse(req.body);
     const a = await Approval.findOne({ _id: idParam(req), clerkUserId: ownerOf(req) });
-    if (!a || isStaff(req) || !canSeeProject(req, a.projectId) || !(await Project.exists({ _id: a.projectId, clerkUserId: ownerOf(req), status: { $ne: 'pitch' }, removedAt: null }))) throw notFound('Review');
+    if (!a || isStaff(req) || !canSeeProject(req, a.projectId) || !(await Project.exists({ _id: a.projectId, clerkUserId: ownerOf(req), ...CLIENT_SEES, removedAt: null }))) throw notFound('Review');
     if (!mayAnswer(req)) throw forbidden();
     const me = req.principal!.clerkUserId;
     const person = (await describeUsers([me]).catch(() => ({}) as Awaited<ReturnType<typeof describeUsers>>))[me];

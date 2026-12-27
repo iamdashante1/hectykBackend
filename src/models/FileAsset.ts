@@ -5,6 +5,7 @@ const fileSchema = new Schema(
   {
     clerkUserId: { type: String, required: true, index: true }, // the client the file belongs to
     uploadedBy: { type: String, required: true },
+    fromClient: Boolean, // someone in the client's organization added it, rather than us
     projectId: { type: String, index: true },
     name: { type: String, required: true, trim: true, maxlength: 200 },
     publicId: { type: String, required: true, unique: true },

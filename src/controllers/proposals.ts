@@ -16,7 +16,7 @@ import { LEGAL } from '../services/legal.js';
 import { day, notify } from '../services/notify.js';
 import { pushNotification } from '../services/push.js';
 import { offerForProposal, quoteOwner, type Who } from '../services/offers.js';
-import { currentOf, discountLabel, ensureVersions, jmd, mirror, priceVersion, proposalTitle, renderProposalPdf, UPKEEP, versionsOf, type Version } from '../services/proposals.js';
+import { currentOf, discountLabel, ensureVersions, inThirtyDays, jmd, mirror, priceVersion, proposalTitle, renderProposalPdf, UPKEEP, versionsOf, type Version } from '../services/proposals.js';
 import { acceptFormSchema, staffProposalSchema, versionSchema } from '../schemas/quotes.js';
 
 /**
@@ -25,8 +25,6 @@ import { acceptFormSchema, staffProposalSchema, versionSchema } from '../schemas
  */
 const LINK_DAYS = 90;
 /** Terms, section 5: valid for 30 days unless the proposal says otherwise. */
-const VALID_DAYS = 30;
-const inThirtyDays = () => new Date(Date.now() + VALID_DAYS * 86_400_000);
 const TERMS = { text: 'Terms & Conditions', href: `${env.APP_URL.replace(/\/$/, '')}/legal/terms` };
 const home = { href: env.APP_URL, label: 'Go to hectyk.com' };
 const nParam = (req: Request) => { const r = z.coerce.number().int().min(1).max(1000).safeParse(req.params.n); if (!r.success) throw notFound('Version'); return r.data; };

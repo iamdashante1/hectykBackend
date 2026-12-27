@@ -35,6 +35,8 @@ vi.mock('@clerk/express', () => {
 });
 
 const mail: { to: string; template: string; data: Record<string, string> }[] = [];
+// The emailed code has its own tests (fixes.test.ts).
+vi.mock('../services/confirmCodes.js', () => ({ sendCode: async () => 'a•••@example.com', spendCode: async () => {} }));
 vi.mock('../services/email.js', () => ({ teamAddress: () => 'team@app.test', sendTemplate: async (o: any) => { mail.push(o); return { status: 'accepted', providerId: 'x' }; } }));
 
 vi.mock('../services/cloudinary.js', () => ({

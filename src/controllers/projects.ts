@@ -8,7 +8,7 @@ import { Handover } from '../models/Handover.js';
 import { Membership } from '../models/Team.js';
 import { pushToTeam, emailTeam } from '../services/teamNotify.js';
 import { teamEvent } from '../services/teamEvents.js';
-import { DELIVERY_STATUSES, PROJECT_STATUSES, DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
+import { CLIENT_SEES, DELIVERY_STATUSES, isPrivate, PROJECT_STATUSES, DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
 import { notify } from '../services/notify.js';
 import { audit } from '../lib/audit.js';
 import { portalLink } from '../lib/links.js';
@@ -32,11 +32,11 @@ export const SILENT_STATUSES = new Set(['pitch', 'declined', 'cancelled']);
 export const getProjects: RequestHandler = async (req, res, next) => {
   try {
     const all = isStaff(req) && typeof req.query.clientId !== 'string'; // staff see every client's projects
-    // A pitch is the team's draft, not the client's project yet: clients never see one.
+    // A pitch is the team's draft, not the client's project yet: clients never see one, or one they turned down.
     // A member the owner limited to some projects sees only those.
     const only = limitedProjects(req);
     // Removed projects have their own list (GET /removed). One the client took off their list is marked, so they can put it back.
-    const rows = await Project.find({ removedAt: null, ...(all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : { status: { $ne: 'pitch' } }), ...(only ? { _id: { $in: only } } : {}) }) } as Record<string, unknown>).sort({ createdAt: -1 }).limit(200).select(isStaff(req) ? '' : '-code');
+    const rows = await Project.find({ removedAt: null, ...(all ? (typeof req.query.status === 'string' ? { status: req.query.status } : {}) : { clerkUserId: scopeUserId(req), ...(isStaff(req) ? {} : CLIENT_SEES), ...(only ? { _id: { $in: only } } : {}) }) } as Record<string, unknown>).sort({ createdAt: -1 }).limit(200).select(isStaff(req) ? '' : '-code');
     res.json({ data: isStaff(req) ? await ensureCodes(rows) : rows });
   } catch (e) { next(e); }
 };
@@ -44,7 +44,7 @@ export const getProjects: RequestHandler = async (req, res, next) => {
 export const getById: RequestHandler = async (req, res, next) => {
   try {
     const p = await Project.findById(idParam(req));
-    if (!p || p.purgeStartedAt || (!isStaff(req) && (p.removedAt || p.clerkUserId !== ownerOf(req) || p.status === 'pitch' || !canSeeProject(req, p.id)))) throw notFound('Project');
+    if (!p || p.purgeStartedAt || (!isStaff(req) && (p.removedAt || p.clerkUserId !== ownerOf(req) || isPrivate(p) || !canSeeProject(req, p.id)))) throw notFound('Project');
     if (isStaff(req)) await ensureCodes([p]); else p.code = undefined; // the ID is for staff to pass on
     res.json({ data: p });
   } catch (e) { next(e); }
@@ -120,6 +120,20 @@ export const postProjects: RequestHandler = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
+/**
+ * Where a project can go from each status, so a tap in the app can't make one the client is following disappear, or undo a
+ * launch into a request. Cancelled has its own rule below. The app offers the same moves (mobile project/[id].tsx `movesFrom`).
+ */
+const movesFrom = (p: { status: string; brief?: unknown }): readonly string[] => {
+  switch (p.status) {
+    case 'requested': return ['onboarding', 'declined'];
+    case 'pitch': return ['onboarding', 'declined'];
+    case 'declined': return ['onboarding', p.brief ? 'requested' : 'pitch'];
+    case 'launched': return [...WORKING, 'paused'];
+    default: return [...WORKING, 'paused', 'launched'];
+  }
+};
+
 export const patchById: RequestHandler = async (req, res, next) => {
   try {
     const b = z.object({ status: z.enum(PROJECT_STATUSES).exclude(['cancelled']).optional(), milestones: milestones.optional() }).parse(req.body);
@@ -130,6 +144,7 @@ export const patchById: RequestHandler = async (req, res, next) => {
       if (!b.status) mustBeRunning(p);
       else if (![...WORKING, 'paused', ...(p.cancelledFrom === 'requested' ? ['requested'] : [])].includes(b.status)) throw new HttpError(409, 'cancelled', 'A cancelled project can only be reopened at a stage of work.');
     }
+    else if (b.status && b.status !== before && !movesFrom(p).includes(b.status)) throw new HttpError(409, 'invalid_state', 'This project can’t go to that status from where it is now. Refresh to see where it can go.');
     const beforeMilestones = p.milestones.map((m) => ({ title: m.title, done: m.done }));
     if (b.status) p.status = b.status;
     if (b.status === 'launched' && before !== 'launched' && !p.addedFinished && !p.reviewAsk) p.set('reviewAsk', { since: new Date() });

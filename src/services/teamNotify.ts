@@ -5,7 +5,7 @@ import { Ban } from '../models/Ban.js';
 import { isBannedAccount } from './bans.js';
 import { contactEmail } from './clients.js';
 import { notify, type EmailCategory } from './notify.js';
-import { departmentsOf, projectsFor, seesInvoices } from './orgs.js';
+import { departmentsOf, isIn, personOf, projectsFor, seesInvoices } from './orgs.js';
 import { pushNotification } from './push.js';
 
 /**
@@ -31,6 +31,16 @@ async function membersOf(ownerId: string, { projectId, billing, strict }: Scope)
 }
 
 const log = (e: unknown) => logger.error({ source: 'team-notify', message: e instanceof Error ? e.message : String(e) });
+
+/**
+ * Who hears about a request or meeting: whoever asked, while they are still in the organization, otherwise its owner. Someone
+ * who left must not go on getting its messages. `person` is missing on older records and on what we booked ourselves.
+ */
+export async function askedBy(account: string, r: { email: string; openedBy?: string | null }): Promise<{ email: string | null; person: string }> {
+  const owner = await personOf(account);
+  if (!r.openedBy || await isIn(account, r.openedBy)) return { email: r.email, person: r.openedBy ?? owner };
+  return { email: await contactEmail(account).catch(() => null), person: owner };
+}
 
 /** The same in-app notice for every team member (the owner's is sent by the caller, as before). */
 export async function pushToTeam(ownerId: string | undefined | null, note: { title: string; body?: string; url?: string }, category?: EmailCategory, scope: Scope = {}) {

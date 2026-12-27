@@ -44,6 +44,7 @@ export const Notification = model('Notification', notificationSchema);
 const meetingSchema = new Schema(
   {
     clerkUserId: { type: String, required: true, index: true },
+    openedBy: String, // the person who asked for it; not set when we booked it
     email: { type: String, required: true },
     title: { type: String, required: true, trim: true, maxlength: 200 },
     kind: { type: String, enum: ['video', 'phone', 'in-person'], default: 'video' },

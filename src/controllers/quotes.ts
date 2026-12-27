@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import { z } from 'zod';
 import { catalog, priceQuote } from '../catalog/index.js';
 import { checkFit, quoteTriggers } from '../catalog/recommend.js';
+import { dayIsOver } from '../lib/dates.js';
 import { HttpError, notFound, unauthorized } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { idParam, isStaff, ownerOf } from '../lib/access.js';
@@ -21,7 +22,7 @@ import { known, visibleQuotes } from './agreements.js';
 import { notifyStaff } from '../services/push.js';
 import { proposalAccepted } from '../services/projectEmails.js';
 import { requestSchema } from '../schemas/quotes.js';
-import { currentOf, ensureVersions, jmd, latestSent, mirror, UPKEEP, versionsOf } from '../services/proposals.js';
+import { currentOf, ensureVersions, inThirtyDays, jmd, latestSent, mirror, UPKEEP, versionsOf } from '../services/proposals.js';
 import { quoteOwner, recordEngagement, releaseHold, useHold } from '../services/offers.js';
 import { homeAccount, keepOwn, savedName } from '../services/orgs.js';
 import { refuseStaff } from '../services/staffAccounts.js';
@@ -118,6 +119,15 @@ export const patchByIdStatus: RequestHandler = async (req, res, next) => {
     const q = await Quote.findById(idParam(req));
     if (!q) throw notFound('Quote');
     if (!(NEXT[q.status] ?? []).includes(status)) throw new HttpError(409, 'invalid_state', `A ${q.status} quote cannot become ${status}`);
+    // Sent by hand (on paper, or in our own email): from now on it is what they were offered, so the version is fixed and they can open it.
+    if (status === 'proposed') {
+      ensureVersions(q);
+      const v = q.versions.find((x) => x.n === currentOf(q).n)!;
+      if (!v.lines.length) throw new HttpError(422, 'empty_proposal', 'Add at least one line with a price first');
+      if (v.validUntil && dayIsOver(v.validUntil)) throw new HttpError(422, 'expired_date', 'The “valid until” date has passed');
+      v.sentAt ??= new Date();
+      v.validUntil ??= inThirtyDays();
+    }
     q.status = status;
     // Accepted by hand (e.g. agreed on a call): it's the version they were sent, or the current one if none was sent.
     if (status === 'accepted') {
@@ -133,7 +143,7 @@ export const patchByIdStatus: RequestHandler = async (req, res, next) => {
       throw e;
     }
     if (status === 'declined') await releaseHold(q.id);
-    await pushNotification(quoteOwner(q).account ?? undefined, { title: `Quote ${q.number} is ${status}`, url: '/portal/agreements' }, 'updates');
+    await pushNotification(quoteOwner(q).account ?? undefined, { title: status === 'proposed' ? `Proposal ${q.number} is ready` : `Proposal ${q.number} is ${status}`, url: '/portal/agreements' }, 'updates');
     if (status === 'accepted') await proposalAccepted(q);
     await audit(req, 'quote.status', q.id, `${q.number} marked ${status}`);
     res.json({ data: q });
@@ -160,22 +170,23 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     const v = versionsOf(existing).find((x) => x.n === existing.acceptedVersion) ?? currentOf(existing);
     const contact = existing.contact!, billedTo = (await savedName(owner)) ?? contact.name; // the organization, once it has given itself a name
     const lineItems = invoiceLines(v.lines.filter((l) => l.billing === 'one-time'), v.discount, v.offer?.name ?? 'discount');
-    if (!lineItems.length) throw new HttpError(422, 'nothing_to_invoice', 'This proposal has no one-time lines to invoice. Set up its monthly billing as a retainer instead');
+    // Nothing one-time to pay (monthly only, or all of it discounted): the project starts without an invoice.
     // Everything that can be refused has been: from here the status is what stops a second conversion.
     const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { $set: { status: 'converted', ...(existing.clerkUserId ? { clerkUserId: owner } : {}) }, $inc: { __v: 1 } }, { returnDocument: 'after' });
     if (!q) throw refused;
     const undo: (() => Promise<unknown>)[] = [() => Quote.updateOne({ _id: id }, { $set: { status: 'accepted' }, $unset: { invoiceId: 1, projectId: 1 }, $inc: { __v: 1 } })];
     try {
-      const invoice = await Invoice.create({
+      const invoice = !lineItems.length ? null : await Invoice.create({
         number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: billedTo, clientEmail: contact.email, currency: q.currency,
         lineItems, total: lineItems.reduce((s, l) => s + l.unitAmount, 0), status: 'draft', dueDate: new Date(Date.now() + b.dueDays * 864e5),
       });
-      undo.push(() => invoice.deleteOne());
+      if (invoice) undo.push(() => invoice.deleteOne());
       const project = await Project.create({ clerkUserId: owner, name: b.projectName, tierId: q.tierId, upkeep: v.upkeep ?? undefined, quoteId: q._id });
       undo.push(() => project.deleteOne(), () => DeliveryItem.deleteMany({ projectId: project._id }));
       const addons = v.lines.filter((l) => l.kind === 'addon');
       await DeliveryItem.insertMany(addons.map((l) => ({ clerkUserId: owner, quoteId: q._id, projectId: project._id, addonId: l.id, name: l.name, qty: l.qty, billing: l.billing })));
-      q.invoiceId = invoice._id; q.projectId = project._id;
+      if (invoice) q.invoiceId = invoice._id;
+      q.projectId = project._id;
       await q.save();
       // Monthly lines and the care plan become a retainer, paused: billing starts only when staff switch it on.
       const care = v.upkeep === 'client' ? undefined : catalog.carePlans.find((c) => c.id === q.carePlanId); // they asked for a plan, then agreed to look after it themselves
@@ -187,8 +198,8 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
       const retainer = monthly.length
         ? await Retainer.create({ clientId: owner, clientName: billedTo, clientEmail: contact.email, title: `${b.projectName}: monthly`, projectId: project.id, quoteId: q.id, lines: monthly, currency: q.currency, dayOfMonth: Math.min(new Date().getUTCDate(), 28), status: 'paused' })
         : null;
-      await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" and draft ${invoice.number}${retainer ? ' (+ paused retainer)' : ''}`);
-      res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice.id, projectId: project.id, deliveryItems: addons.length, retainerId: retainer?.id ?? null } });
+      await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" ${invoice ? `and draft ${invoice.number}` : 'with nothing to invoice'}${retainer ? ' (+ paused retainer)' : ''}`);
+      res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice?.id ?? null, projectId: project.id, deliveryItems: addons.length, retainerId: retainer?.id ?? null } });
     } catch (e) {
       // Cut off part-way: take back what was made, so it can be converted again.
       for (const step of undo.reverse()) await step().catch((x) => logger.error({ source: 'quote-convert', message: x instanceof Error ? x.message : String(x) }));

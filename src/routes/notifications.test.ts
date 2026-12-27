@@ -106,7 +106,7 @@ describe('project updates', () => {
     expect(await logs('project-created', to)).toHaveLength(1);
     expect(await logs('status', to)).toHaveLength(0);
     expect((await Notification.find({ clerkUserId: who }).lean()).map((n) => n.title)).toEqual([`${name} has started`]);
-    await move('design'); await move(from === 'pitch' ? 'declined' : 'requested'); await move('onboarding'); await move('build'); await move('onboarding');
+    await move('design'); await move('paused'); await move('onboarding'); await move('build'); await move('onboarding');
     expect(await logs('project-created', to)).toHaveLength(1);
     const read = JSON.stringify([await Notification.find({ clerkUserId: who }).select('title body').lean()]);
     expect(read).not.toMatch(/onboarding|requested/i);

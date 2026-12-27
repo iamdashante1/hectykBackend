@@ -20,7 +20,7 @@ export const getRetainers: RequestHandler = async (req, res, next) => {
 export const getRetainerById: RequestHandler = async (req, res, next) => {
   try {
     const r = await Retainer.findById(idParam(req));
-    if (!r) throw notFound('Retainer');
+    if (!r) throw notFound('Monthly plan');
     const invoices = await Invoice.find({ retainerId: r.id }).sort({ period: -1 }).limit(36).select('number status total currency period dueDate issuedAt paidAt');
     res.json({ data: { ...r.toJSON(), invoices } });
   } catch (e) { next(e); }
@@ -30,7 +30,7 @@ export const postRetainer: RequestHandler = async (req, res, next) => {
   try {
     const b = retainerCreate.parse(req.body);
     const r = await Retainer.create({ ...b, nextRunAt: b.status === 'active' ? nextRun(b.dayOfMonth, new Date()) : undefined });
-    await audit(req, 'retainer.create', r.id, `Retainer "${r.title}" for ${r.clientName} (${b.status})`);
+    await audit(req, 'retainer.create', r.id, `Monthly plan "${r.title}" for ${r.clientName} (${b.status})`);
     res.status(201).json({ data: r });
   } catch (e) { next(e); }
 };
@@ -40,8 +40,8 @@ export const patchRetainer: RequestHandler = async (req, res, next) => {
   try {
     const b = retainerPatch.parse(req.body);
     const r = await Retainer.findById(idParam(req));
-    if (!r) throw notFound('Retainer');
-    if (r.status === 'ended') throw new HttpError(409, 'invalid_state', 'An ended retainer can’t change. Make a new one.');
+    if (!r) throw notFound('Monthly plan');
+    if (r.status === 'ended') throw new HttpError(409, 'invalid_state', 'A plan that has ended can’t change. Make a new one.');
     for (const k of ['clientName', 'clientEmail', 'title', 'dueDays'] as const) if (b[k] !== undefined) r.set(k, b[k]);
     if (b.lines) r.set('lines', b.lines);
     const dayChanged = b.dayOfMonth !== undefined && b.dayOfMonth !== r.dayOfMonth;
@@ -58,7 +58,7 @@ export const patchRetainer: RequestHandler = async (req, res, next) => {
     if (r.status !== 'active') r.nextRunAt = undefined;
     await r.save();
     const what = b.status && b.status !== before ? { active: 'switched on', paused: 'paused', ended: 'ended' }[b.status] : 'edited';
-    await audit(req, 'retainer.update', r.id, `Retainer "${r.title}" ${what}`);
+    await audit(req, 'retainer.update', r.id, `Monthly plan "${r.title}" ${what}`);
     res.json({ data: r });
   } catch (e) { next(e); }
 };
@@ -67,8 +67,8 @@ export const patchRetainer: RequestHandler = async (req, res, next) => {
 export const postRetainerRenewalNotice: RequestHandler = async (req, res, next) => {
   try {
     const r = await Retainer.findById(idParam(req));
-    if (!r) throw notFound('Retainer');
-    if (r.status !== 'active' || !r.nextRunAt) throw new HttpError(409, 'invalid_state', 'Only an active retainer renews');
+    if (!r) throw notFound('Monthly plan');
+    if (r.status !== 'active' || !r.nextRunAt) throw new HttpError(409, 'invalid_state', 'Only a plan that is on renews');
     const sent = sentOrThrow(await notify({
       to: r.clientEmail, recipientId: r.clientId, template: 'renewal', dedupeKey: `renewal-${r.id}-${period(r.nextRunAt)}`,
       data: { plan_name: r.title, renewal_date: day(r.nextRunAt), plan_amount: money(r.lines.reduce((s, l) => s + l.quantity * l.unitAmount, 0), r.currency) },

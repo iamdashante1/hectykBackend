@@ -13,4 +13,5 @@ invoicesRouter.patch('/:id', requireRole('admin', 'team'), c.patchById);
 invoicesRouter.post('/:id/issue', requireRole('admin', 'team'), c.postByIdIssue);
 invoicesRouter.post('/:id/void', requireRole('admin', 'team'), c.postByIdVoid);
 invoicesRouter.post('/:id/mark-paid', requireRole('admin'), c.postByIdMarkPaid);
+invoicesRouter.post('/:id/undo-paid', requireRole('admin'), c.postByIdUndoPaid);
 invoicesRouter.post('/:id/refund', requireRole('admin'), c.postByIdRefund);

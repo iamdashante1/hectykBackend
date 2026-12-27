@@ -1,9 +1,10 @@
 import { PHASES } from '../email/overrides.js';
 import { portalLink } from '../lib/links.js';
 import { Handover } from '../models/Handover.js';
-import { Onboarding, Project } from '../models/Work.js';
+import { Project } from '../models/Work.js';
 import { contactEmail } from './clients.js';
 import { day, notify } from './notify.js';
+import { accountName } from './orgs.js';
 import { pushNotification } from './push.js';
 import { emailTeam, pushToTeam } from './teamNotify.js';
 
@@ -39,9 +40,9 @@ export async function projectStatusChanged(p: ProjectLike, before: string, after
 
   if (after === 'launched') {
     // The "launched" email promises a live address and a handover area; send it only when both exist, else a plain status update.
-    const [h, onb] = await Promise.all([Handover.findOne({ projectId: p.id }).lean(), Onboarding.findOne({ clerkUserId: p.clerkUserId }).lean()]);
-    const org = (onb?.answers as Record<string, string> | undefined)?.org?.trim();
-    if (h?.liveUrl && org) {
+    const h = await Handover.findOne({ projectId: p.id }).lean();
+    if (h?.liveUrl) {
+      const org = await accountName(p.clerkUserId, p.name);
       const data = { organization_name: org, live_url: h.liveUrl, launch_date: day(h.launchedAt ?? new Date()), handover_url: portalLink('/handover', p.clerkUserId) };
       if (to) await notify({ to, recipientId: p.clerkUserId, template: 'launched', dedupeKey: `launched-${p.id}`, data });
       await emailTeam({ ownerId: p.clerkUserId, template: 'launched', dedupeKey: `launched-${p.id}`, data, projectId: p.id, alreadySent: [to] });

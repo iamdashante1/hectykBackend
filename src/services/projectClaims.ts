@@ -13,7 +13,7 @@ import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
 import { Retainer } from '../models/Retainer.js';
 import { Membership } from '../models/Team.js';
-import { DeliveryItem, Project } from '../models/Work.js';
+import { CLIENT_SEES, DeliveryItem, isPrivate, Project } from '../models/Work.js';
 import { findUserByEmail, hasVerifiedEmail } from './identity.js';
 import { moveAgreements } from './legal.js';
 import { moveHolds } from './offers.js';
@@ -38,7 +38,7 @@ export function readCode(typed: string): string | null {
 
 /** Gives IDs to projects of clients without an account that have none yet. Pitches are private, so they get one once they start. */
 export async function ensureCodes<T extends { id?: string; clerkUserId: string; status: string; code?: string | null }>(projects: T[]): Promise<T[]> {
-  await Promise.all(projects.filter((p) => !p.code && p.status !== 'pitch' && isLocalClient(p.clerkUserId)).map(async (p) => {
+  await Promise.all(projects.filter((p) => !p.code && !isPrivate(p) && isLocalClient(p.clerkUserId)).map(async (p) => {
     // The filter keeps two requests at once from giving one project two IDs.
     await Project.updateOne({ _id: p.id, code: { $exists: false } }, { $set: { code: newCode() } });
     p.code = (await Project.findById(p.id).select('code').lean())?.code;
@@ -64,7 +64,7 @@ const unknown = () => new HttpError(404, 'unknown_project', 'We couldn’t find 
 /** Links the client behind a project ID to an account and moves their records. Every refusal reads the same, so it gives nothing away. */
 export async function claimProject(typed: string, account: string) {
   const code = readCode(typed);
-  const p = code && await Project.findOne({ code, status: { $ne: 'pitch' }, removedAt: null }).select('name clerkUserId').lean();
+  const p = code && await Project.findOne({ code, ...CLIENT_SEES, removedAt: null }).select('name clerkUserId').lean();
   if (!p) throw unknown();
   // Already theirs, perhaps from a try that was cut off: finish moving whatever is left.
   if (p.clerkUserId === account) {

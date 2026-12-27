@@ -25,6 +25,8 @@ vi.mock('../middleware/auth.js', async () => {
 });
 // The public inquiry route reads the optional signed-in user with Clerk's getAuth, which needs Clerk's middleware (mocked out here).
 vi.mock('@clerk/express', async (orig) => ({ ...(await orig<object>()), getAuth: (req: any) => ({ userId: req.header('x-test-user') ?? null }) }));
+// The emailed code has its own tests (fixes.test.ts).
+vi.mock('../services/confirmCodes.js', () => ({ sendCode: async () => 'a•••@example.com', spendCode: async () => {} }));
 vi.mock('../services/identity.js', () => ({
   setOnboarded: async () => {},
   isOnboarded: async (id: string) => id === 'user_onboarded_elsewhere',

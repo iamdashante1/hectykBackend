@@ -8,7 +8,7 @@ import { Meeting, SupportRequest } from '../models/Desk.js';
 import { accountName, departmentsOf, homeAccount, keepOwn, leaveDepartments, organizationsOf, ownInUse, personOf, projectsFor, seesInvoices } from '../services/orgs.js';
 import { logoUrl, profile } from '../services/orgProfile.js';
 import { logger } from '../lib/logger.js';
-import { DeliveryItem, Project } from '../models/Work.js';
+import { CLIENT_SEES, DeliveryItem, Project } from '../models/Work.js';
 import { Invoice } from '../models/Invoice.js';
 import { describeUsers, getUserEmail, hasPassword, isOnboarded, passwordMatches, searchUsers } from '../services/identity.js';
 import { describeLocalClients, searchLocalClients, withGuides } from '../services/clients.js';
@@ -23,6 +23,7 @@ import { Closure } from '../models/Closure.js';
 import { Ban } from '../models/Ban.js';
 import { banIfKnown, isBannedAccount, isBannedEmail } from '../services/bans.js';
 import * as closure from '../services/closure.js';
+import { sendCode, spendCode } from '../services/confirmCodes.js';
 import { transferAccount } from '../services/accounts.js';
 import { canSeeInvoices } from '../middleware/auth.js';
 import { teamEvent } from '../services/teamEvents.js';
@@ -55,7 +56,7 @@ const access = (m: { memberId: string; canBill?: boolean | null; role?: string |
 const objectIds = z.array(z.string().regex(/^[a-f0-9]{24}$/i)).max(200);
 /** Only the organization's own projects (never a pitch, which the client can't see), whatever the browser sent. */
 export async function ownProjects(account: string, ids: string[]) {
-  const found = await Project.find({ _id: { $in: ids }, clerkUserId: account, status: { $ne: 'pitch' } }).select('_id').lean();
+  const found = await Project.find({ _id: { $in: ids }, clerkUserId: account, ...CLIENT_SEES }).select('_id').lean();
   if (found.length !== new Set(ids).size) throw new HttpError(422, 'invalid', 'One of those projects isn’t in this organization');
   return found.map((p) => String(p._id));
 }
@@ -125,6 +126,9 @@ export const getMe: RequestHandler = async (req, res, next) => {
 };
 
 /** Before asking to delete: what is in the way, the date it would close, and how they confirm it's them. */
+/** As typed: spaces are fine. */
+const codeField = z.string().max(20).transform((v) => v.replace(/\D/g, '')).optional();
+
 export const getClosure: RequestHandler = async (req, res, next) => {
   try {
     clientOnly(req);
@@ -137,13 +141,25 @@ export const getClosure: RequestHandler = async (req, res, next) => {
 export const postClosure: RequestHandler = async (req, res, next) => {
   try {
     clientOnly(req);
-    const b = z.object({ password: z.string().min(1).max(200).optional(), confirm: z.string().max(20).optional() }).strict().parse(req.body);
+    const b = z.object({ password: z.string().min(1).max(200).optional(), confirm: z.string().max(20).optional(), code: codeField }).strict().parse(req.body);
     const id = req.principal!.clerkUserId;
     if (await hasPassword(id)) {
       if (!b.password || !(await passwordMatches(id, b.password))) throw new HttpError(422, 'wrong_password', 'That password isn’t right');
     } else if (b.confirm?.trim().toUpperCase() !== 'DELETE') throw new HttpError(422, 'not_confirmed', 'Type DELETE to confirm');
+    await closure.refuseIfOpen(id); // before the code, so it isn't used up for nothing
+    if (!(await Closure.exists({ clerkUserId: id }))) await spendCode(id, 'close', b.code);
     const c = await closure.schedule(id);
     res.status(201).json({ data: { closesAt: c.closesAt } });
+  } catch (e) { next(e); }
+};
+
+/** The code that has to be typed to delete the account. */
+export const postClosureCode: RequestHandler = async (req, res, next) => {
+  try {
+    clientOnly(req);
+    const id = req.principal!.clerkUserId;
+    await closure.refuseIfOpen(id);
+    res.status(201).json({ data: { sentTo: await sendCode(id, 'close') } });
   } catch (e) { next(e); }
 };
 
@@ -421,19 +437,37 @@ export const patchTeamMembersByMemberId: RequestHandler = async (req, res, next)
   } catch (e) { next(e); }
 };
 
+/** Who the organization can be handed to, by whom. Checked before the code is sent and again when it is used. */
+async function heir(req: Request, memberId: string) {
+  ownerOnly(req);
+  const account = ownerOf(req), me = req.principal!.clerkUserId;
+  const m = await Membership.findOne({ memberId, ownerId: account });
+  if (!m) throw new HttpError(404, 'not_found', 'That person isn’t in this organization');
+  if (await Closure.exists({ clerkUserId: memberId })) throw new HttpError(409, 'closing', 'They are deleting their own login, so the organization can’t be moved to them.');
+  if (await isBannedAccount(memberId)) throw new HttpError(409, 'suspended', 'Their login is suspended, so the organization can’t be moved to them.');
+  return { account, me, m, action: `transfer:${account}:${memberId}` };
+}
+const memberField = z.string().min(1).max(100);
+
+/** The code the owner has to type to hand the organization over. */
+export const postTransferCode: RequestHandler = async (req, res, next) => {
+  try {
+    const { memberId } = z.object({ memberId: memberField }).strict().parse(req.body);
+    const { me, action } = await heir(req, memberId);
+    res.status(201).json({ data: { sentTo: await sendCode(me, action) } });
+  } catch (e) { next(e); }
+};
+
 /** Owner: hand the organization to a member. The old owner stays in it as a member with invoice access. */
 export const postTeamTransfer: RequestHandler = async (req, res, next) => {
   try {
     ownerOnly(req);
-    const { memberId } = z.object({ memberId: z.string().min(1).max(100) }).strict().parse(req.body);
-    const account = ownerOf(req), me = req.principal!.clerkUserId;
-    const m = await Membership.findOne({ memberId, ownerId: account });
-    if (!m) throw new HttpError(404, 'not_found', 'That person isn’t in this organization');
-    if (await Closure.exists({ clerkUserId: memberId })) throw new HttpError(409, 'closing', 'They are deleting their own login, so the organization can’t be moved to them.');
-    if (await isBannedAccount(memberId)) throw new HttpError(409, 'suspended', 'Their login is suspended, so the organization can’t be moved to them.');
+    const { memberId, code } = z.object({ memberId: memberField, code: codeField }).strict().parse(req.body);
+    const { account, me, m, action } = await heir(req, memberId);
     const myEmail = (await getUserEmail(me)) ?? '';
     if (!myEmail) throw new HttpError(503, 'unavailable', 'We couldn’t look up your account just now. Try again in a minute.');
     const org = await accountName(account, (await describeUsers([me]))[me]?.name);
+    await spendCode(me, action, code);
     const now = await transferAccount(account, memberId, me, myEmail, org);
     await tellAccess(memberId, now, `owner-${account}-${memberId}-${Date.now()}`, `You’re now the owner of ${org}`, 'You can now see invoices, and decide who is in the organization and what they can do. The previous owner stays as a member and can still see invoices.');
     await audit(req, 'team.transfer', now, `Moved ${org} from ${me} to ${memberId}`);

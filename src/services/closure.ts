@@ -62,11 +62,16 @@ const record = (id: string, action: string, summary: string, actorId = 'system')
     .catch((e) => logger.error({ source: 'audit', action, message: e instanceof Error ? e.message : String(e) }));
 const day = (d: Date) => longDate(d, 'America/Jamaica');
 
+/** Stops when something has to be settled before the account can close. */
+export async function refuseIfOpen(id: string, now = new Date()) {
+  const open = await blockers(id, now);
+  if (open.length) throw new HttpError(409, 'open_work', 'Something on your account needs sorting out first.', open);
+}
+
 export async function schedule(id: string, now = new Date()) {
   const existing = await Closure.findOne({ clerkUserId: id });
   if (existing) return existing; // asked twice (two tabs, a double click): the first date stands
-  const open = await blockers(id, now);
-  if (open.length) throw new HttpError(409, 'open_work', 'Something on your account needs sorting out first.', open);
+  await refuseIfOpen(id, now);
   const who = (await describeUsers([id]))[id];
   if (!who) throw new HttpError(503, 'unavailable', 'We couldn’t look up your account just now. Try again in a minute.');
   const answers = (await Onboarding.findOne({ clerkUserId: id }).select('answers').lean())?.answers as Record<string, string> | undefined;

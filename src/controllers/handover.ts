@@ -4,7 +4,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
 import { canSeeProject, isStaff, limitedProjects, ownerOf, scopeUserId } from '../lib/access.js';
 import { Handover } from '../models/Handover.js';
-import { Project } from '../models/Work.js';
+import { isPrivate, Project } from '../models/Work.js';
 import { handoverPublished } from '../services/clientUpdates.js';
 import { mustBeOpen, removedIds } from '../services/projectRemoval.js';
 import { putSchema } from '../schemas/handover.js';
@@ -22,7 +22,7 @@ export const getHandover: RequestHandler = async (req, res, next) => {
 export const getByProjectId: RequestHandler = async (req, res, next) => {
   try {
     const p = await Project.findById(req.params.projectId).select('clerkUserId status removedAt purgeStartedAt').lean().catch(() => null);
-    if (!p || p.purgeStartedAt || (!isStaff(req) && (p.removedAt || p.clerkUserId !== ownerOf(req) || p.status === 'pitch' || !canSeeProject(req, String(p._id))))) throw notFound('Project');
+    if (!p || p.purgeStartedAt || (!isStaff(req) && (p.removedAt || p.clerkUserId !== ownerOf(req) || isPrivate(p) || !canSeeProject(req, String(p._id))))) throw notFound('Project');
     res.json({ data: await Handover.findOne({ projectId: String(p._id) }) });
   } catch (e) { next(e); }
 };

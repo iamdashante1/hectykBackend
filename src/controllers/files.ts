@@ -5,7 +5,9 @@ import { env } from '../config/env.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { canSeeProject, limitedProjects, ownerOf } from '../lib/access.js';
 import { Contract } from '../models/Admin.js';
+import { Membership } from '../models/Team.js';
 import { Project } from '../models/Work.js';
+import { personOf } from '../services/orgs.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
 import { removedIds } from '../services/projectRemoval.js';
 import { teamEvent } from '../services/teamEvents.js';
@@ -34,6 +36,20 @@ export const targetOwner = (req: Request) => {
 const canSeeFile = (req: Request, f: { clerkUserId: string; projectId?: string | null; uploadedBy: string }) =>
   req.principal!.role !== 'client' || (f.clerkUserId === ownerOf(req) && (f.uploadedBy === req.principal!.clerkUserId || canSeeProject(req, f.projectId)));
 
+/**
+ * Which of these files this person may delete. Clients: their own, and the owner or an admin also what colleagues added, even ones
+ * who have left. Never ours, and never one a sent or signed contract depends on.
+ */
+async function deletable(req: Request, files: { id: string; uploadedBy: string; fromClient?: boolean | null }[]): Promise<Set<string>> {
+  const p = req.principal!, staff = p.role !== 'client';
+  if (p.readOnly || !files.length) return new Set();
+  const manages = !staff && (p.orgRole !== 'member' || !!p.teamAdmin), account = ownerOf(req);
+  // Files from before `fromClient` was kept: theirs when a current colleague added them.
+  const people = manages ? new Set<string>([await personOf(account), ...(await Membership.distinct('memberId', { ownerId: account }))]) : new Set<string>();
+  const held = new Set(await Contract.distinct('fileId', { fileId: { $in: files.map((f) => f.id) }, status: { $in: ['sent', 'signed'] } }));
+  return new Set(files.filter((f) => !held.has(f.id) && (staff || f.uploadedBy === p.clerkUserId || (manages && (f.fromClient || people.has(f.uploadedBy))))).map((f) => f.id));
+}
+
 /** A private download link that lasts `days` (1-7), for sharing outside the portal. */
 export const shareUrl = (f: { publicId: string; format?: string | null; resourceType: string }, days: number) =>
   cloudinary.utils.private_download_url(f.publicId, f.format ?? '', { resource_type: f.resourceType, type: 'authenticated', attachment: true, expires_at: Math.round(Date.now() / 1000) + days * 86_400 });
@@ -59,7 +75,7 @@ export const postFiles: RequestHandler = async (req, res, next) => {
     }
     if (b.projectId && !canSeeProject(req, b.projectId)) throw new HttpError(403, 'forbidden', 'You don’t have access to that project');
     if (b.projectId && (await removedIds(owner)).includes(b.projectId)) throw new HttpError(409, 'removed', 'That project was removed, so nothing can be added to it');
-    const doc = await FileAsset.create({ clerkUserId: owner, uploadedBy: req.principal!.clerkUserId, projectId: b.projectId, name: b.name, publicId: b.publicId, resourceType: b.resourceType, format: asset.format, bytes: asset.bytes });
+    const doc = await FileAsset.create({ clerkUserId: owner, uploadedBy: req.principal!.clerkUserId, fromClient: req.principal!.role === 'client' || undefined, projectId: b.projectId, name: b.name, publicId: b.publicId, resourceType: b.resourceType, format: asset.format, bytes: asset.bytes });
     await teamEvent(req, owner, { kind: 'file', summary: `Uploaded ${doc.name}`, projectId: b.projectId, url: '/portal/files' });
     res.status(201).json({ data: doc });
   } catch (e) { next(e); }
@@ -72,7 +88,8 @@ export const getFiles: RequestHandler = async (req, res, next) => {
     const only = req.principal!.role === 'client' ? limitedProjects(req) : null;
     const filter: Record<string, unknown> = all ? {} : { clerkUserId: targetOwner(req) };
     if (only) filter.$or = [{ projectId: { $in: only } }, { uploadedBy: req.principal!.clerkUserId }];
-    res.json({ data: await FileAsset.find(filter).sort({ createdAt: -1 }).limit(200) });
+    const files = await FileAsset.find(filter).sort({ createdAt: -1 }).limit(200), mine = await deletable(req, files);
+    res.json({ data: files.map((f) => ({ ...f.toJSON(), canDelete: mine.has(f.id) })) });
   } catch (e) { next(e); }
 };
 
@@ -92,9 +109,9 @@ export const deleteById: RequestHandler = async (req, res, next) => {
   try {
     const f = await FileAsset.findById(req.params.id).catch(() => null);
     if (!f || !canSeeFile(req, f)) throw notFound('File');
-    if (req.principal!.role === 'client' && f.uploadedBy !== req.principal!.clerkUserId) throw new HttpError(403, 'forbidden', 'Files the Hectyk team shared with you can only be removed by the team');
     // The signed document is the evidence, and one out for signing is checked against this file.
     if (await Contract.exists({ fileId: f.id, status: { $in: ['sent', 'signed'] } })) throw new HttpError(409, 'in_contract', 'This file belongs to a contract that was sent or signed, so it can’t be deleted');
+    if (!(await deletable(req, [f])).has(f.id)) throw new HttpError(403, 'forbidden', 'Only the person who added this file, or your organization’s owner or an admin, can delete it. Files from Hectyk stay until we remove them.');
     await cloudinary.uploader.destroy(f.publicId, { resource_type: f.resourceType, type: 'authenticated' });
     await f.deleteOne();
     if (req.principal!.role !== 'client') await audit(req, 'file.delete', f.id, `File "${f.name}" deleted`);

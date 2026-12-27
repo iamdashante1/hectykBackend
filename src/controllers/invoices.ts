@@ -8,9 +8,11 @@ import { Retainer } from '../models/Retainer.js';
 import { formatRef, nextSeq } from '../models/Counter.js';
 import { audit } from '../lib/audit.js';
 import { portalLink } from '../lib/links.js';
+import { getTemplate } from '../email/templates.js';
 import { pushNotification } from '../services/push.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
 import { day, money, notify } from '../services/notify.js';
+import { keepPayment, sendReceipt, UNDO_MINUTES, undoableSince } from '../services/payments.js';
 import { createSchema } from '../schemas/invoices.js';
 
 /** Handlers for routes/invoices.ts (wiring, paths and middleware live there). */
@@ -119,6 +121,12 @@ export const postByIdVoid: RequestHandler = async (req, res, next) => {
       const note = { title: `Invoice ${inv.number} was cancelled`, url: `/portal/invoices/${inv.id}` };
       await pushNotification(inv.clerkUserId, note);
       await pushToTeam(inv.clerkUserId, note, undefined, { billing: true });
+      // They were emailed the invoice, so they're told not to pay it. The design reaches this server once it has been approved.
+      if (getTemplate('invoice-void')) {
+        const data = { invoice_number: inv.number, invoice_amount: money(inv.total, inv.currency), currency: inv.currency, invoice_url: portalLink(`/invoices/${inv.id}`, inv.clerkUserId) }, dedupeKey = `void-${inv.id}`;
+        await notify({ to: inv.clientEmail, template: 'invoice-void', data, dedupeKey });
+        await emailTeam({ ownerId: inv.clerkUserId, template: 'invoice-void', data, dedupeKey, billing: true, alreadySent: [inv.clientEmail] });
+      }
     }
     await audit(req, 'invoice.void', inv.id, `${inv.number} voided`);
     res.json({ data: inv });
@@ -131,13 +139,9 @@ export const postByIdMarkPaid: RequestHandler = async (req, res, next) => {
     const inv = await Invoice.findById(req.params.id).catch(() => null);
     if (!inv) throw notFound('Invoice');
     if (inv.status !== 'issued') throw new HttpError(409, 'invalid_state', `Only an issued invoice can be marked paid; this one is ${inv.status}`);
-    await Payment.updateOne(
-      { providerOrderId: `manual-${inv.id}` },
-      { $setOnInsert: { invoiceId: inv._id, provider: 'manual', providerOrderId: `manual-${inv.id}`, amount: inv.total, currency: inv.currency, status: 'paid' } },
-      { upsert: true },
-    );
-    // Whoever turns it paid sends the news, so two taps send it once, and a try that was cut off after the payment can be finished.
-    const done = await Invoice.findOneAndUpdate({ _id: inv._id, status: 'issued' }, { $set: { status: 'paid', paidAt: new Date() }, $inc: { __v: 1 } }, { returnDocument: 'after' });
+    await keepPayment(inv);
+    // Two taps count once, and a try that was cut off after the payment can be finished. The receipt goes out when it can no longer be undone.
+    const done = await Invoice.findOneAndUpdate({ _id: inv._id, status: 'issued' }, { $set: { status: 'paid', paidAt: new Date(), receiptDue: new Date(Date.now() + UNDO_MINUTES * 60_000) }, $inc: { __v: 1 } }, { returnDocument: 'after' });
     const end = done ?? await Invoice.findById(inv._id);
     if (end?.status === 'void') {
       // Cancelled at the same moment: there is no payment to keep.
@@ -145,24 +149,37 @@ export const postByIdMarkPaid: RequestHandler = async (req, res, next) => {
       throw new HttpError(409, 'invalid_state', 'This invoice was cancelled a moment ago, so it can’t be marked paid');
     }
     if (done) {
-      const paid = { paid_amount: money(inv.total, inv.currency), currency: inv.currency, payment_date: day(new Date()), invoice_number: inv.number };
-      await notify({ to: inv.clientEmail, template: 'paid', data: paid, dedupeKey: `paid-manual-${inv.id}` });
-      await emailTeam({ ownerId: inv.clerkUserId, template: 'paid', data: paid, dedupeKey: `paid-manual-${inv.id}`, billing: true, alreadySent: [inv.clientEmail] });
-      const note = { title: `Payment received for ${inv.number}`, url: `/portal/invoices/${inv.id}` };
-      await pushNotification(inv.clerkUserId, note);
-      await pushToTeam(inv.clerkUserId, note, undefined, { billing: true });
+      await keepPayment(done); // an undo at the same moment may have taken it away
       await audit(req, 'invoice.paid', inv.id, `${inv.number} marked paid (manual payment)`);
     }
     res.json({ data: end });
   } catch (e) { next(e); }
 };
 
-// Admin records a refund after sending it back to the client by bank transfer. This does not move any money.
-export const postByIdRefund: RequestHandler = async (req, res, next) => {
+/** Admin: marked paid by mistake, noticed within ten minutes. It is unpaid again, and the client never hears about it. */
+export const postByIdUndoPaid: RequestHandler = async (req, res, next) => {
   try {
     const inv = await Invoice.findById(req.params.id).catch(() => null);
     if (!inv) throw notFound('Invoice');
+    // By the clock, so it can't overlap with the job that sends the receipt: that one starts where this one stops.
+    const done = await Invoice.findOneAndUpdate({ _id: inv._id, status: 'paid', receiptDue: { $exists: true }, paidAt: { $gt: undoableSince() } }, { $set: { status: 'issued' }, $unset: { paidAt: 1, receiptDue: 1 }, $inc: { __v: 1 } }, { returnDocument: 'after' });
+    if (!done) throw new HttpError(409, 'invalid_state', inv.status === 'paid' ? `A payment can only be undone in the first ${UNDO_MINUTES} minutes. If you sent the money back, record a refund.` : `This invoice is ${inv.status}, so there is no payment to undo`);
+    await Payment.deleteOne({ providerOrderId: `manual-${inv.id}` });
+    const again = await Invoice.findOne({ _id: inv._id, status: 'paid' });
+    if (again) await keepPayment(again); // marked paid once more at the same moment
+    await audit(req, 'invoice.unpaid', inv.id, `${inv.number}: payment undone`);
+    res.json({ data: done });
+  } catch (e) { next(e); }
+};
+
+// Admin records a refund after sending it back to the client by bank transfer. This does not move any money.
+export const postByIdRefund: RequestHandler = async (req, res, next) => {
+  try {
+    let inv = await Invoice.findById(req.params.id).catch(() => null);
+    if (!inv) throw notFound('Invoice');
     if (inv.status !== 'paid') throw new HttpError(409, 'invalid_state', 'Only a paid invoice can be marked refunded');
+    if (inv.receiptDue && inv.paidAt && inv.paidAt > undoableSince()) throw new HttpError(409, 'invalid_state', 'This was marked paid a moment ago. If that was a mistake, undo the payment instead.');
+    if (inv.receiptDue) { await sendReceipt(inv); inv = (await Invoice.findById(inv._id))!; } // the receipt first, then the refund
     inv.status = 'refunded';
     inv.refundedAt = new Date();
     await inv.save();

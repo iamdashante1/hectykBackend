@@ -19,6 +19,7 @@ const invoiceSchema = new Schema(
     issuedAt: Date,
     dueDate: Date,
     paidAt: Date,
+    receiptDue: Date, // until then "paid" can be undone; then the client gets their receipt (services/payments.ts)
     refundedAt: Date,
     // Drafted by the retainer job (models/Retainer.ts): which retainer and month. One invoice per retainer per month.
     retainerId: String,
@@ -30,6 +31,7 @@ const invoiceSchema = new Schema(
 
 invoiceSchema.index({ clerkUserId: 1, createdAt: -1 }); // a client's invoices
 invoiceSchema.index({ retainerId: 1, period: 1 }, { unique: true, partialFilterExpression: { retainerId: { $type: 'string' } } });
+invoiceSchema.index({ receiptDue: 1 }, { sparse: true }); // jobs/paymentReceipts.ts
 invoiceSchema.index({ status: 1, dueDate: 1 }); // reminders (jobs/invoiceReminders.ts)
 export const Invoice = model('Invoice', invoiceSchema);
 

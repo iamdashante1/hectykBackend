@@ -254,10 +254,10 @@ describe('converting safely', () => {
   };
   const convert = (id: string) => request(app).post(`/api/quotes/${id}/convert`).set(staff).send({ projectName: 'Site' });
 
-  it('leaves a proposal with nothing one-time to bill as accepted', async () => {
+  it('starts the project without an invoice when a discount covers everything', async () => {
     const id = await accepted({ discount: 53000 });
-    expect((await convert(id)).body.error.code).toBe('nothing_to_invoice');
-    expect((await Quote.findById(id))!.status).toBe('accepted');
+    expect((await convert(id)).body.data).toMatchObject({ invoiceId: null });
+    expect((await Quote.findById(id))!.status).toBe('converted');
   });
 
   it('takes everything back when a later step fails, and then works', async () => {

@@ -178,7 +178,7 @@ describe('asking to cancel, pause or resume', () => {
     for (const path of ['ask/answer', 'cancel']) await request(app).post(`/api/projects/${p.id}/${path}`).set(alice).send({ reason: 'x' }).expect(403);
     await request(app).get(`/api/projects/${p.id}/open-work`).set(alice).expect(403);
     await ask(await make('pitch'), 'cancel').expect(404);
-    for (const s of ['launched', 'declined', 'cancelled']) for (const k of ['cancel', 'pause', 'resume']) await ask(await make(s), k, 'Why not', boss).expect(409);
+    for (const s of ['launched', 'declined', 'cancelled']) for (const k of ['cancel', 'pause', 'resume']) await ask(await make(s, s === 'declined' ? { brief: { type: 'Website', goal: 'A new site' } } : {}), k, 'Why not', boss).expect(409);
   });
 
   it('lets staff cancel it themselves, and open it again', async () => {

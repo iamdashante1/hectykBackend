@@ -9,10 +9,16 @@ import { getMyOffer } from '../controllers/offers.js';
 import { getStaffOnboarding } from '../controllers/projects.js';
 import { whenOn } from '../services/flags.js';
 
-// Per person: a password can't be found by guessing.
-const closureLimit = rateLimit({
+// Per person, and for each thing on its own: a password or a code can't be found by guessing.
+const tryLimit = () => rateLimit({
   windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.principal!.clerkUserId,
   message: { error: { code: 'rate_limited', message: 'Too many tries. Wait 15 minutes and try again.' } },
+});
+
+// Each one is an email to them.
+const codeLimit = rateLimit({
+  windowMs: 15 * 60_000, limit: 5, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.principal!.clerkUserId,
+  message: { error: { code: 'rate_limited', message: 'We’ve sent you a few codes already. Wait 15 minutes and try again.' } },
 });
 
 const exportLimit = rateLimit({
@@ -27,7 +33,8 @@ meRouter.get('/offer', getMyOffer); // the promo discount they hold, or could us
 meRouter.get('/export', clientsOnly, exportLimit, getMyData); // a copy of their data (services/dataExport.ts)
 // Delete my account: 30 days to change your mind (services/closure.ts). The only routes a closing account can still use.
 meRouter.get('/closure', c.getClosure);
-meRouter.post('/closure', closureLimit, c.postClosure);
+meRouter.post('/closure/code', codeLimit, c.postClosureCode);
+meRouter.post('/closure', tryLimit(), c.postClosure);
 meRouter.delete('/closure', c.deleteClosure);
 
 export const teamRouter = Router();
@@ -40,7 +47,8 @@ teamRouter.post('/invites/:id/resend', c.postTeamInvitesResend);
 teamRouter.post('/invites/:id/accept', c.postInviteAccept); // the invited person, matched by their account email
 teamRouter.post('/invites/:id/decline', c.postInviteDecline);
 teamRouter.patch('/members/:memberId', c.patchTeamMembersByMemberId);
-teamRouter.post('/transfer', c.postTeamTransfer);
+teamRouter.post('/transfer/code', codeLimit, c.postTransferCode);
+teamRouter.post('/transfer', tryLimit(), c.postTeamTransfer);
 teamRouter.delete('/members/:memberId', c.deleteTeamMembersByMemberId);
 teamRouter.post('/leave', c.postTeamLeave);
 teamRouter.post('/organizations', org.postOrganizations); // start another one

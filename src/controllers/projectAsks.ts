@@ -7,7 +7,7 @@ import { portalLink } from '../lib/links.js';
 import { Approval } from '../models/Approval.js';
 import { Invoice } from '../models/Invoice.js';
 import { Retainer } from '../models/Retainer.js';
-import { ASK_KINDS, DeliveryItem, PROJECT_STATUSES, Project } from '../models/Work.js';
+import { ASK_KINDS, CLIENT_SEES, DeliveryItem, PROJECT_STATUSES, Project } from '../models/Work.js';
 import { contactEmail } from '../services/clients.js';
 import { projectStatusChanged } from '../services/clientUpdates.js';
 import { describeUsers } from '../services/identity.js';
@@ -40,7 +40,7 @@ const answerBody = z.discriminatedUnion('decision', [
 
 /** The account's owner, or a team admin they chose: the same people who approve designs. */
 export async function clientsProject(req: Request) {
-  const p = await Project.findOne({ _id: idParam(req), clerkUserId: ownerOf(req), status: { $ne: 'pitch' }, removedAt: null });
+  const p = await Project.findOne({ _id: idParam(req), clerkUserId: ownerOf(req), ...CLIENT_SEES, removedAt: null });
   if (!p || isStaff(req) || !canSeeProject(req, p.id)) throw notFound('Project');
   if (req.principal!.orgRole === 'member' && !req.principal!.teamAdmin) throw forbidden('Only the organization’s owner or an admin can do this');
   return p;

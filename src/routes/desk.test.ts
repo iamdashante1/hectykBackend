@@ -172,6 +172,7 @@ describe('support conversations', () => {
   });
   it('tells a team member who opened the request, as well as the owner', async () => {
     const { Notification } = await import('../models/Desk.js');
+    await (await import('../models/Team.js')).Membership.create({ memberId: 'amy', ownerId: 'alice', email: 'amy@example.com' });
     const t = await open(amy);
     await reply(t._id, staff).expect(201);
     expect(await Notification.countDocuments({ clerkUserId: { $in: ['alice', 'amy'] }, url: `/portal/support?request=${t._id}` })).toBe(2);

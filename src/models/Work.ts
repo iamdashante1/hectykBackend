@@ -65,6 +65,13 @@ projectSchema.virtual('removesAt').get(function () {
 });
 projectSchema.virtual('deletesAt').get(function () { return this.removedAt ? plus(this.removedAt, RESTORE_DAYS) : undefined; });
 projectSchema.set('toJSON', { virtuals: { pathsToSkip: ['id'] } as never });
+/**
+ * A pitch is our own draft until the client says yes, and stays private when they don't: only a request of theirs (it has a
+ * brief) shows as declined. Add CLIENT_SEES to a query, or ask isPrivate() about one project.
+ */
+export const CLIENT_SEES = { $nor: [{ status: 'pitch' as const }, { status: 'declined' as const, brief: null }] };
+export const isPrivate = (p: { status?: string | null; brief?: unknown }) => p.status === 'pitch' || (p.status === 'declined' && !p.brief);
+
 export const Project = model('Project', projectSchema);
 
 // A purchased add-on becomes a delivery obligation the team has to work through, not just a line on an invoice.

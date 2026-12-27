@@ -9,7 +9,7 @@ import { z } from 'zod';
 type Kind = 'text' | 'area' | 'choice' | 'chips' | 'date' | 'meta';
 const KINDS: Record<string, Kind> = {
   // goals / requirements (depend on the service chosen)
-  kind: 'choice', goals: 'chips', audience: 'area', migrate: 'choice', process: 'area', problem: 'area', outcome: 'area',
+  siteKind: 'choice', kind: 'choice', goals: 'chips', audience: 'area', migrate: 'choice', process: 'area', problem: 'area', outcome: 'area',
   appIdea: 'area', users: 'chips', appProblem: 'area', problemOpen: 'area', success: 'area', tried: 'area', challenges: 'area',
   objectives: 'area', areas: 'chips', pages: 'chips', features: 'chips', integrations: 'text', content: 'choice', priorities: 'chips',
   tools: 'chips', oversight: 'choice', constraints: 'area', appFeatures: 'chips', platforms: 'choice', dataNotes: 'area',
@@ -57,7 +57,7 @@ export const detailsSaveSchema = z.object({ answers: answersSchema(60) });
  * type is not asked (Website unless set), and contact name and email come from the account, filled in on submit.
  */
 export const SERVICE_DEFAULT = 'Website';
-/** The first two required goal questions per service label: keep in step with GOALS in onboardingSteps.ts. */
+/** The required goal questions per service label: keep in step with GOALS in onboardingSteps.ts. A website's `siteKind` is asked too, but not refused here: people who began before it was asked can still finish. */
 export const GOAL_REQUIRED: Record<string, [string, string][]> = {
   Website: [['kind', 'new website or redesign'], ['goals', 'main goals']],
   'Web application': [['appIdea', 'what the application is'], ['users', 'who will use it']],

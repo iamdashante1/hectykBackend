@@ -50,6 +50,9 @@ async function issuedInvoice() {
   return id as string;
 }
 
+/** As if the ten minutes for undoing it were over. */
+const later = (id: string) => Invoice.updateOne({ _id: id }, { $set: { receiptDue: new Date(Date.now() - 1), paidAt: new Date(Date.now() - 11 * 60_000) } });
+
 describe('bank transfer payments', () => {
   it('only an admin records a bank transfer, and only once', async () => {
     const id = await issuedInvoice();
@@ -73,6 +76,8 @@ describe('bank transfer payments', () => {
     expect((await request(app).post(`/api/invoices/${id}/refund`).set(staff)).status).toBe(409);
     await request(app).post(`/api/invoices/${id}/mark-paid`).set(staff);
     expect((await request(app).post(`/api/invoices/${id}/refund`).set(alice)).status).toBe(403);
+    expect((await request(app).post(`/api/invoices/${id}/refund`).set(staff)).status).toBe(409); // still a mistake that can be undone
+    await later(id);
     expect((await request(app).post(`/api/invoices/${id}/refund`).set(staff)).status).toBe(200);
     expect((await Invoice.findById(id))!.status).toBe('refunded');
     expect((await Payment.findOne({ invoiceId: id }))!.status).toBe('refunded');
@@ -119,6 +124,8 @@ describe('invoice dates and interrupted payments', () => {
     expect(both.some((r) => r.body.data?.status === 'paid')).toBe(true);
     expect((await Invoice.findById(id))!.status).toBe('paid');
     expect(await Payment.countDocuments({ invoiceId: id })).toBe(1);
+    const { paymentReceipts } = await import('../jobs/paymentReceipts.js');
+    await later(id); await Promise.all([1, 2].map(() => paymentReceipts.run(new Date()))); await paymentReceipts.run(new Date());
     expect(await Notification.countDocuments({ title: /Payment received/, url: `/portal/invoices/${id}` })).toBe(1);
   });
 

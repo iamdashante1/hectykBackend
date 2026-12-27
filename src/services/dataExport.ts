@@ -13,7 +13,7 @@ import { Quote } from '../models/Quote.js';
 import { Membership, Organization } from '../models/Team.js';
 import { personOf } from './orgs.js';
 import { Testimonial } from '../models/Testimonial.js';
-import { DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
+import { CLIENT_SEES, DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
 import { UPKEEP } from './proposals.js';
 import { describeUsers } from './identity.js';
 import { newsletterChoice } from './newsletter.js';
@@ -37,7 +37,7 @@ export async function collect(req: Request): Promise<Section[]> {
   const only = limitedProjects(req);
   const newest = { createdAt: -1 } as const;
 
-  const projects = await Project.find({ clerkUserId: account, status: { $ne: 'pitch' }, purgeStartedAt: null, ...(only ? { _id: { $in: only } } : {}) }).sort(newest).lean();
+  const projects = await Project.find({ clerkUserId: account, ...CLIENT_SEES, purgeStartedAt: null, ...(only ? { _id: { $in: only } } : {}) }).sort(newest).lean();
   const ids = projects.map((p) => String(p._id));
   const nameOf = (id: unknown) => projects.find((p) => String(p._id) === String(id))?.name;
   const [people, onboarding, delivery, approvals, handovers, quotes, invoices, meetings, support, files, review, members, org, enquiries, prefs, newsletter, agreements, signOuts, notes] = await Promise.all([

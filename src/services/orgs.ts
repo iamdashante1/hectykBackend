@@ -101,6 +101,9 @@ export async function organizationsOf(person: string, open: string): Promise<Org
   ];
 }
 
+/** Whether someone owns an organization or is in it now. */
+export const isIn = async (account: string, person: string) => (await personOf(account)) === person || !!(await Membership.exists({ ownerId: account, memberId: person }));
+
 /** Takes someone out of every department of an organization, when they leave it. */
 export const leaveDepartments = (account: string, person: string) => Organization.updateOne({ accountId: account }, { $pull: { 'departments.$[].memberIds': person } });
 

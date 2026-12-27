@@ -114,7 +114,7 @@ describe('a client tidying their own list', () => {
     await post(p, 'hide', bob).expect(404); await post(p, 'hide', staff).expect(403);
     await post(p, 'hide', { ...boss, 'x-test-projects': 'a'.repeat(24) }).expect(404);
     await post(p, 'hide', boss).expect(200);
-    for (const status of ['requested', 'build', 'paused', 'declined', 'launched']) await post(await make({ status }), 'hide', alice).expect(409);
+    for (const status of ['requested', 'build', 'paused', 'declined', 'launched']) await post(await make({ status, ...(status === 'declined' ? { brief: { type: 'Website', goal: 'A new site' } } : {}) }), 'hide', alice).expect(409);
     expect(await Project.countDocuments({ clientHiddenAt: { $exists: true } })).toBe(1);
   });
   it('comes back by itself when staff open the project again', async () => {
