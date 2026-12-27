@@ -5,6 +5,7 @@ import { Preference } from '../models/Work.js';
 import type { Sender } from '../schemas/projectEmails.js';
 import { mayEmail } from './bans.js';
 import { sendTemplate, type SendResult } from './email.js';
+import { personOf } from './orgs.js';
 
 export type EmailCategory = 'updates' | 'meetings' | 'invoices';
 
@@ -38,14 +39,15 @@ export async function optedOut(recipientId: string | undefined, template: string
 export async function notify(opts: { to: string; template: string; data: Record<string, string>; dedupeKey: string; recipientId?: string; replyTo?: string; sender?: Sender }): Promise<SendResult> {
   try {
     if (await EmailLog.exists({ dedupeKey: opts.dedupeKey, status: 'accepted' })) return { status: 'skipped', reason: 'already sent' };
-    const r: SendResult = (await optedOut(opts.recipientId, opts.template))
+    const person = opts.recipientId && (await personOf(opts.recipientId)); // an organization's mail goes by its owner's choices
+    const r: SendResult = (await optedOut(person, opts.template))
       ? { status: 'skipped', reason: 'opted out' }
       : !(await mayEmail(opts.to, opts.recipientId, opts.template)) ? { status: 'skipped', reason: 'banned' }
       : await sendTemplate({ to: opts.to, template: opts.template, data: opts.data, ...(opts.replyTo ? { replyTo: opts.replyTo } : {}), ...(opts.sender ? { sender: opts.sender } : {}), idempotencyKey: opts.dedupeKey, logged: true });
     const gone = r.status === 'accepted' || (r.status === 'skipped' && r.reason === 'opted out') || NEVER_AGAIN.test(opts.template);
     await EmailLog.updateOne(
       { dedupeKey: opts.dedupeKey },
-      { $set: { template: opts.template, to: opts.to, status: r.status, providerId: r.status === 'accepted' ? r.providerId : undefined, error: r.status === 'failed' ? r.error : r.status === 'skipped' ? r.reason : undefined, ...(opts.recipientId ? { recipientId: opts.recipientId } : {}), ...(gone ? {} : { retry: { data: opts.data, replyTo: opts.replyTo, sender: opts.sender } }) }, ...(gone ? { $unset: { retry: 1, ...(r.status === 'accepted' ? { error: 1 } : {}) } } : {}) },
+      { $set: { template: opts.template, to: opts.to, status: r.status, providerId: r.status === 'accepted' ? r.providerId : undefined, error: r.status === 'failed' ? r.error : r.status === 'skipped' ? r.reason : undefined, ...(person ? { recipientId: person } : {}), ...(gone ? {} : { retry: { data: opts.data, replyTo: opts.replyTo, sender: opts.sender } }) }, ...(gone ? { $unset: { retry: 1, ...(r.status === 'accepted' ? { error: 1 } : {}) } } : {}) },
       { upsert: true },
     );
     return r;

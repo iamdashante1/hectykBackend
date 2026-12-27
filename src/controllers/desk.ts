@@ -9,6 +9,7 @@ import { pathSignatureValid } from '../lib/tokens.js';
 import { describeUsers, getUserEmail } from '../services/identity.js';
 import { calendarFile, calendarPurpose, calendarUrl, clockTime, confirmKey, longDate, meetingData, type MeetingDoc } from '../services/meetings.js';
 import { timezone } from '../schemas/common.js';
+import { personOf } from '../services/orgs.js';
 import { notify, sentOrThrow } from '../services/notify.js';
 import { portalLink } from '../lib/links.js';
 import { recordEngagement } from '../services/offers.js';
@@ -77,12 +78,12 @@ export const postSupportByIdReplies: RequestHandler = async (req, res, next) => 
     let emailed = false;
     if (staff) {
       const reply = t.replies[t.replies.length - 1]!;
-      for (const to of new Set([t.clerkUserId, t.openedBy ?? t.clerkUserId])) await pushNotification(to, { title: `New reply: ${t.subject}`.slice(0, 200), url: `/portal/support?request=${t.id}` });
+      for (const to of new Set([await personOf(t.clerkUserId), t.openedBy ?? await personOf(t.clerkUserId)])) await pushNotification(to, { title: `New reply: ${t.subject}`.slice(0, 200), url: `/portal/support?request=${t.id}` }, undefined, t.clerkUserId);
       await audit(req, 'support.reply', t.id, `Replied to ${t.ref}`);
       const lines = message.split(/\n+/).map((l) => l.trim()).filter(Boolean);
       const r = await notify({
         to: t.email, template: 'support-reply', dedupeKey: `support-reply-${reply._id}`,
-        data: { ticket_ref: t.ref, issue_summary: t.subject, reply_url: portalLink(`/support?request=${t.id}`), ...Object.fromEntries(lines.map((l, i) => [`line_${i + 1}`, l])) },
+        data: { ticket_ref: t.ref, issue_summary: t.subject, reply_url: portalLink(`/support?request=${t.id}`, t.clerkUserId), ...Object.fromEntries(lines.map((l, i) => [`line_${i + 1}`, l])) },
       });
       emailed = r.status === 'accepted';
     } else {
@@ -97,7 +98,7 @@ export const postByIdResolve: RequestHandler = async (req, res, next) => {
   try {
     const t = await SupportRequest.findOneAndUpdate({ _id: idParam(req), status: 'open' }, { status: 'resolved', resolvedAt: new Date() }, { returnDocument: 'after' });
     if (!t) throw new HttpError(409, 'invalid_state', 'Only an open request can be resolved');
-    for (const to of new Set([t.clerkUserId, t.openedBy ?? t.clerkUserId])) await pushNotification(to, { title: `${t.ref} resolved`, url: `/portal/support?request=${t.id}` });
+    for (const to of new Set([await personOf(t.clerkUserId), t.openedBy ?? await personOf(t.clerkUserId)])) await pushNotification(to, { title: `${t.ref} resolved`, url: `/portal/support?request=${t.id}` }, undefined, t.clerkUserId);
     await audit(req, 'support.resolve', t.id, `${t.ref} resolved`);
     await notify({ to: t.email, template: 'support-done', data: { ticket_ref: t.ref, issue_summary: t.subject }, dedupeKey: `support-done-${t.id}-${t.resolvedAt!.getTime()}` }); // it can be opened again and resolved again
     res.json({ data: t });

@@ -3,6 +3,7 @@ import { Notification } from '../models/Desk.js';
 import { Preference } from '../models/Work.js';
 import { logger } from '../lib/logger.js';
 import type { EmailCategory } from './notify.js';
+import { personOf } from './orgs.js';
 
 /** Notifications addressed to the whole studio team live under this id; every staff member's inbox includes them. */
 export const STAFF_INBOX = 'staff';
@@ -17,13 +18,15 @@ const fit = (n: Note): Note => ({ ...n, title: cut(n.title, 200), ...(n.body ? {
 /**
  * Creates an in-app notification for a client. Never throws: a failed notification must not undo the action behind it.
  * `category` makes it one the person can switch off in Settings (Notifications, "In the portal"); leave it out for notices
- * that always appear: invoices issued or cancelled, payments, replies to their own request, changes to who is on their team.
+ * that always appear: invoices issued or cancelled, payments, replies to their own request, changes to who is in their organization.
+ * `to` is a person, or an account: then its owner hears. `account` is the organization it is about, when `to` is one of its members.
  */
-export async function pushNotification(clerkUserId: string | undefined, n: Note, category?: EmailCategory) {
-  if (!clerkUserId) return;
+export async function pushNotification(to: string | undefined, n: Note, category?: EmailCategory, account = to) {
+  if (!to) return;
   try {
+    const clerkUserId = await personOf(to);
     if (category && (await Preference.exists({ clerkUserId, [`inbox.${category}`]: false }))) return;
-    await Notification.create({ clerkUserId, ...fit(n) });
+    await Notification.create({ clerkUserId, accountId: account, ...fit(n) });
   } catch (e) { log('notification', e); }
 }
 

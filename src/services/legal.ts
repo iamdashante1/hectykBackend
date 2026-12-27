@@ -1,12 +1,15 @@
 import raw from '../catalog/legal.json' with { type: 'json' };
-import { calendarDay } from '../lib/dates.js';
+import rawTexts from '../catalog/legalTexts.json' with { type: 'json' };
+import { calendarDay, ymd } from '../lib/dates.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { env } from '../config/env.js';
+import { isLocalClient, LOCAL_PREFIX } from '../lib/links.js';
+import { Client } from '../models/Admin.js';
 import { renderEmail } from '../email/templates.js';
-import { Agreement, LegalNotice } from '../models/Agreement.js';
+import { Agreement, LegalNotice, LegalSignOut, type RECORD_METHODS } from '../models/Agreement.js';
 import { Closure } from '../models/Closure.js';
 import { EmailLog } from '../models/EmailLog.js';
-import { listClients, listStaff } from './identity.js';
+import { describeUsers, listClients, listStaff } from './identity.js';
 import { notify } from './notify.js';
 import { notifyPeople } from './push.js';
 
@@ -16,6 +19,7 @@ import { notifyPeople } from './push.js';
  *
  * To publish a change: edit the wording, raise `version` and `updated`. Only a change that matters to clients goes in `changes`,
  * with 2 to 5 plain sentences and an `effective` date far enough ahead to email everyone first (NOTICE_DAYS). Entries stay in the list.
+ * `npm run catalog` in Frontend also keeps a copy of each version's wording in catalog/legalTexts.json, which is what people agreed to.
  */
 export interface LegalChange {
   version: string; effective: string; documents: ('terms' | 'privacy')[]; summary: string[];
@@ -24,6 +28,15 @@ export interface LegalChange {
 }
 export interface Legal { version: string; effective: string; updated: string; changes: LegalChange[] }
 export const LEGAL = raw as Legal;
+
+/** Word for word, as on the website while that version was current. Never edited: written once per version by Frontend/scripts/sync-catalog.mjs. */
+export interface LegalDocument { title: string; intro: string; sections: [title: string, clauses: string[]][] }
+export interface LegalText { effective: string; terms: LegalDocument; privacy: LegalDocument }
+export const LEGAL_TEXTS = rawTexts as unknown as Record<string, LegalText>;
+export function textOf(version: string) {
+  if (!Object.hasOwn(LEGAL_TEXTS, version)) throw notFound('Version');
+  return { version, ...LEGAL_TEXTS[version]! };
+}
 
 /** 3.10 is after 3.9. */
 export function newer(a: string, b: string): number {
@@ -39,13 +52,18 @@ export interface LegalAsk extends Pick<LegalChange, 'effective' | 'documents' | 
   kind: 'first' | 'upcoming' | 'changed';
 }
 
+/** The big changes that have been approved, so clients may be told about them. */
+const approvedVersions = async (legal: Legal) => new Set((await LegalNotice.find({ _id: { $in: legal.changes.map((c) => c.version) }, approvedAt: { $exists: true } }).select('_id').lean()).map((n) => n._id));
+
 /** What to put in front of someone when they open the portal: nothing, or the changes since they last agreed. */
 export async function askFor(clerkUserId: string, now = new Date(), legal = LEGAL): Promise<LegalAsk | null> {
   const agreed = (await Agreement.find({ clerkUserId }).select('version').lean()).map((a) => a.version).sort(newer).at(-1);
+  return pickAsk(agreed, await approvedVersions(legal), now, legal);
+}
+function pickAsk(agreed: string | undefined, approved: Set<string>, now: Date, legal: Legal): LegalAsk | null {
   if (!agreed) return { kind: 'first', effective: legal.effective, documents: ['terms', 'privacy'], summary: [] };
   const since = legal.changes.filter((c) => newer(c.version, agreed) > 0);
   if (!since.length) return null;
-  const approved = new Set((await LegalNotice.find({ _id: { $in: since.map((c) => c.version) }, approvedAt: { $exists: true } }).select('_id').lean()).map((n) => n._id));
   const open = since.filter((c) => c.first || approved.has(c.version));
   if (!open.length) return null;
   const inEffect = open.filter((c) => effectiveAt(c) <= now);
@@ -56,12 +74,91 @@ export async function askFor(clerkUserId: string, now = new Date(), legal = LEGA
 }
 
 /** Saved once: agreeing twice (two tabs, a retry) keeps the first. */
-export async function agree(who: { clerkUserId: string; ip: string; userAgent: string }, version: string, how: 'sign-up' | 'portal', legal = LEGAL) {
+export async function agree(who: { clerkUserId: string; ip: string; userAgent: string }, version: string, how: 'sign-up' | 'portal' | 'app', legal = LEGAL) {
   // They must have been shown the wording that is on the website now.
   if (version !== legal.version) throw new HttpError(409, 'other_version', 'Our Terms were updated while this page was open. Refresh the page to see the latest.');
   try {
     await Agreement.updateOne({ clerkUserId: who.clerkUserId, version }, { $setOnInsert: { how, at: new Date(), ip: who.ip, userAgent: who.userAgent.slice(0, 300) } }, { upsert: true });
   } catch (e) { if ((e as { code?: number }).code !== 11000) throw e; }
+}
+
+/** They pressed Sign out on the pop-up. Only counts while there is something to agree to (they may have agreed in another tab). */
+export async function signedOutInstead(clerkUserId: string, version: string, now = new Date(), legal = LEGAL) {
+  if (version !== legal.version || !(await askFor(clerkUserId, now, legal))) return;
+  const save = () => LegalSignOut.updateOne({ clerkUserId, version }, { $setOnInsert: { firstAt: now }, $set: { lastAt: now }, $inc: { times: 1 } }, { upsert: true });
+  try { await save(); } catch (e) { if ((e as { code?: number }).code !== 11000) throw e; await save(); } // two tabs at once: the other one made it
+}
+
+const localClients = async () => (await Client.find({ linkedTo: { $exists: false } }).select('name email').sort({ name: 1 }).lean())
+  .map((c) => ({ id: `${LOCAL_PREFIX}${String(c._id)}`, name: c.name, email: c.email ?? '', local: true as const }));
+
+/**
+ * An admin writes down that a client agreed another way. Only the wording that is current, because that is what we can show they
+ * agreed to, and never over an agreement that is already there.
+ */
+export async function recordFor(id: string, by: string, r: { version: string; method: (typeof RECORD_METHODS)[number]; date: string; note: string }, now = new Date(), legal = LEGAL) {
+  if (r.version !== legal.version) throw new HttpError(409, 'other_version', `Version ${legal.version} is the latest now. Go back, refresh, and record that one.`);
+  if (r.date > ymd(now)) throw new HttpError(422, 'future_date', 'That day hasn’t come yet. Pick the day they agreed.');
+  if (r.date < legal.updated) throw new HttpError(422, 'too_early', `Version ${legal.version} was written on ${calendarDay(new Date(legal.updated))}, so they can’t have agreed to it before then.`);
+  const client = (isLocalClient(id) ? await localClients() : await listClients()).find((c) => c.id === id);
+  if (!client) throw notFound('Client');
+  const noon = new Date(`${r.date}T12:00:00-05:00`), taken = () => new HttpError(409, 'already_agreed', `They have already agreed to version ${legal.version}.`);
+  if (await Agreement.exists({ clerkUserId: id, version: r.version })) throw taken();
+  try {
+    await Agreement.create({ clerkUserId: id, version: r.version, how: 'recorded', at: noon < now ? noon : now, method: r.method, note: r.note, recordedBy: by, recordedAt: now });
+  } catch (e) { if ((e as { code?: number }).code === 11000) throw taken(); throw e; }
+  return client;
+}
+
+/** A client we added ourselves now has an account. What they agreed to there themselves stays; the rest comes along. */
+export async function moveAgreements(from: string, to: string) {
+  const have = await Agreement.find({ clerkUserId: to }).distinct('version');
+  await Agreement.updateMany({ clerkUserId: from, version: { $nin: have } }, { $set: { clerkUserId: to } });
+}
+
+export interface Standing {
+  id: string; name: string; email: string;
+  /** Has no portal account, so nothing can ask them. */
+  local?: true;
+  /** Newest first. Empty: never agreed to anything. */
+  agreements: {
+    version: string; at: Date; how: 'sign-up' | 'portal' | 'app' | 'recorded';
+    /** Only when an admin wrote it down for them. */
+    recorded?: { by: string; at: Date; method: string; note?: string };
+  }[];
+  signOuts: { version: string; firstAt: Date; lastAt: Date; times: number }[];
+  /** latest: agreed to the version on the website now. older: to an earlier one. */
+  state: 'latest' | 'older' | 'never';
+  /** Whether the portal (or for our team, the app) asks them to agree when they next open it. An older version isn't asked about when only small wording changed since. */
+  asked: boolean;
+}
+/** For the app: which version every client and team member has agreed to, and who signed out instead. */
+export async function standings(now = new Date(), legal = LEGAL): Promise<{ version: string; updated: string; people: Standing[]; team: Standing[] }> {
+  const [clients, locals, staff, agreements, signOuts, approved] = await Promise.all([
+    listClients(), localClients(), listStaff(), Agreement.find().select('-ip -userAgent').lean(), LegalSignOut.find().lean(), approvedVersions(legal),
+  ]);
+  const recorders = await describeUsers(agreements.flatMap((a) => a.recordedBy ?? []));
+  const byPerson = <T extends { clerkUserId: string; version: string }>(rows: T[]) => {
+    const m = new Map<string, T[]>();
+    for (const r of rows) m.set(r.clerkUserId, [...(m.get(r.clerkUserId) ?? []), r]);
+    for (const list of m.values()) list.sort((a, b) => newer(b.version, a.version));
+    return m;
+  };
+  const agreed = byPerson(agreements), out = byPerson(signOuts);
+  const standing = ({ id, name, email, local }: { id: string; name: string; email: string; local?: true }): Standing => {
+    const mine = agreed.get(id) ?? [], last = mine[0]?.version;
+    return {
+      id, name, email, ...(local ? { local } : {}),
+      agreements: mine.map(({ version, at, how, method, note, recordedBy, recordedAt }) => ({
+        version, at, how,
+        ...(how === 'recorded' ? { recorded: { by: recorders[recordedBy ?? '']?.name || 'an admin', at: recordedAt ?? at, method: method ?? '', ...(note ? { note } : {}) } } : {}),
+      })),
+      signOuts: (out.get(id) ?? []).map(({ version, firstAt, lastAt, times }) => ({ version, firstAt, lastAt, times })),
+      state: !last ? 'never' : newer(last, legal.version) >= 0 ? 'latest' : 'older',
+      asked: !local && !!pickAsk(last, approved, now, legal),
+    };
+  };
+  return { version: legal.version, updated: legal.updated, people: [...clients, ...locals].map(standing), team: staff.filter((s) => !s.pending).map(({ id, name, email }) => standing({ id, name, email })) };
 }
 
 // ---- announcing a big change: an admin approves it in the app, then every account holder is emailed ----
@@ -77,6 +174,14 @@ const emailData = (c: LegalChange): Record<string, string> => ({
   ...Object.fromEntries(c.summary.map((s, i) => [`change_${i + 1}`, s])),
 });
 const key = (version: string) => `legal-${version}-`;
+
+/** The last day an admin can approve it: the whole day before the notice would become too short. */
+const approveBy = (c: LegalChange) => ymd(new Date(effectiveAt(c).getTime() - NOTICE_DAYS * DAY - 1));
+/** For the app's Home: changes no admin has approved yet. `late`: too close to the date, so it has to be moved first. */
+export async function waitingForApproval(now = new Date(), legal = LEGAL) {
+  const approved = await approvedVersions(legal);
+  return announced(legal).filter((c) => !approved.has(c.version)).map((c) => ({ version: c.version, documents: names(c), effective: c.effective, approveBy: approveBy(c), late: tooLate(c, now) }));
+}
 
 /** Tells the admins, once, that a change is waiting for them. */
 export async function askAdmins(now = new Date(), legal = LEGAL): Promise<number> {
@@ -123,8 +228,8 @@ export async function sendAnnouncements(now = new Date(), legal = LEGAL): Promis
 
 /** For the app: every big change, newest first, and how far it has got. */
 export async function progress(now = new Date(), legal = LEGAL) {
-  const people = (await listClients()).length;
-  const agreedTo = async (version: string) => (await Agreement.distinct('clerkUserId', { version: { $in: (await Agreement.distinct('version')).filter((v) => newer(v, version) >= 0) } })).length;
+  const ids = (await listClients()).map((c) => c.id), people = ids.length;
+  const agreedTo = async (version: string) => (await Agreement.distinct('clerkUserId', { clerkUserId: { $in: ids }, version: { $in: (await Agreement.distinct('version')).filter((v) => newer(v, version) >= 0) } })).length;
   const changes = await Promise.all([...announced(legal)].sort((a, b) => newer(b.version, a.version)).map(async (c) => {
     const [n, sent, failed, agreed] = await Promise.all([
       LegalNotice.findById(c.version).lean(),

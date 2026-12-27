@@ -1,0 +1,895 @@
+{
+  "3.0": {
+    "effective": "2026-12-16",
+    "terms": {
+      "title": "Terms & Conditions",
+      "intro": "These Terms & Conditions (“Terms”) apply when you use hectyk.com or the client dashboard, and to every project, care plan or other service you engage Hectyk Digital Solutions (“Hectyk”, “we”, “us”) to provide. “You” means the person using the website or, where you engage us for a business, that business. Please read them; they include limits on our liability (section 16), how disputes are handled (section 19), and what happens if a project is cancelled (section 15).",
+      "sections": [
+        [
+          "Who we are and how these Terms apply",
+          [
+            "Hectyk Digital Solutions is a registered business name of Dashante Streete, a sole trader in Jamaica. You can contact us at support@hectyk.com.",
+            "By using the website, creating an account or engaging us, you agree to these Terms and to our Privacy Policy. If you do not agree, please do not use the website or engage us.",
+            "If you engage us for a business, you confirm you are authorised to bind it to these Terms. You must be 18 or older.",
+            "Nothing in these Terms takes away rights that you have under Jamaican law (including as a consumer under the Consumer Protection Act) that cannot be excluded or limited by agreement."
+          ]
+        ],
+        [
+          "Using the website and your account",
+          [
+            "You may use the website and dashboard for lawful purposes only. You must not interfere with their operation or security, try to access areas or data you have not been given access to, upload harmful code, submit false information, or send automated or repeated requests intended to overload or probe the service.",
+            "Keep your sign-in details private. You are responsible for activity on your account, including by team members you invite, and must tell us promptly if you think your account has been misused.",
+            "We may limit, suspend or close access to protect the service, other clients or us, or if these Terms are broken. Where reasonable we will tell you first."
+          ]
+        ],
+        [
+          "Prices and promotions",
+          [
+            "Prices and tier descriptions on the website are a guide, not an offer we must accept. They are in Jamaican dollars (JMD) unless stated, and may change. The price that applies to your project is the one in the proposal you accept.",
+            "Fixed-fee services listed on our Pricing page, such as a website audit ($3,500) and logo design (from $5,000), are priced as shown there or in your proposal. Your proposal states when they are paid, and section 5 (late payment) and section 15 (the deposit) apply to them too.",
+            "If a price on the website is clearly wrong because of an error, we are not bound by it; we will tell you and you can choose whether to continue.",
+            "Promotions: at times we offer an amount off the price of an Essential, Pure, Momentum or Signature website tier. While a promotion runs, our Pricing page shows the amount, the last day, and how long we hold it. It is for new clients, for one project each. To get it, do one of these while the promotion runs: send us an enquiry, ask for a quote, send us a project brief, ask for a meeting, or start a project with us. Creating an account is not enough by itself.",
+            "We then hold that amount for you for two months from the first time you did so (unless the promotion says otherwise), to the end of the last day in Jamaica, or until the promotion ends if that is later. To use it, accept a proposal that includes it by that date. If we end or change a promotion, an amount we already hold for you does not change.",
+            "A promotion does not apply to custom quotations, care plans or add-ons, cannot be combined with any other discount, has no cash value, and is shown as a deduction in your proposal."
+          ]
+        ],
+        [
+          "Proposals and how a project agreement is formed",
+          [
+            "Before paid work starts we send a written proposal setting out the scope, deliverables, price, payment schedule and an estimated timeline. A proposal is valid for 30 days unless it says otherwise.",
+            "You accept a proposal by confirming in writing (email is enough) or by paying its deposit. Acceptance forms a binding agreement made up of the proposal and these Terms (the “Project Agreement”). Electronic acceptance and electronic records are valid and binding.",
+            "If the proposal (or a separate agreement we both sign) conflicts with these Terms, the proposal or signed agreement applies for that project. Nothing else, including your own terms of business, applies unless we agree to it in writing."
+          ]
+        ],
+        [
+          "Payment",
+          [
+            "Unless your proposal says otherwise, projects are paid in three stages: a 5% deposit before work starts, 10% when you approve the design, and the remaining 85% before launch or handover. The deposit secures your place in our schedule and is non-refundable once paid (see section 15). Each invoice states its amount and due date. Care plans are paid monthly in advance.",
+            "All payments are made by bank transfer to the account details we give you. Please use the invoice number as the payment reference. Bank charges for your transfer are yours to pay.",
+            "Late payment: if an invoice is not paid by its due date, we will remind you. If it is still unpaid 7 days after the due date, we may pause all work on your account and add a late fee of J$2,500 for that invoice. Paused time can move your timeline. We may also recover reasonable costs of collecting overdue amounts.",
+            "Until everything owed for a project is paid, we may hold back launch, handover, files, source code and account transfers.",
+            "If you dispute an invoice, tell us in writing within 7 days of receiving it and pay any part not in dispute. Please contact us before raising a chargeback with your bank; a chargeback for work we delivered, or for a payment you authorised, does not cancel what you owe, and we may suspend work and recover the amount.",
+            "Deposits are non-refundable, as set out in section 15. Any other refund we agree to is made by bank transfer and confirmed in writing."
+          ]
+        ],
+        [
+          "Scope, changes and revisions",
+          [
+            "We deliver the scope in your Project Agreement. Each tier includes the pages, revision rounds, forms, integrations and training described on our Tiers page and in your proposal.",
+            "A revision round is one consolidated set of changes from you, sent together. Feedback sent after a round has been completed counts toward the next round.",
+            "Anything outside the agreed scope, including extra revision rounds, new features, extra pages or changes to approved work, is a change. We will quote it (as an add-on or a separate quote) and only do it once you agree. Changes can affect the timeline."
+          ]
+        ],
+        [
+          "Your responsibilities",
+          [
+            "You will provide the content, information, access and decisions we need, accurately and on time, and give feedback and approvals within 5 business days of our request unless we agree otherwise. Timelines depend on this.",
+            "If we cannot get a response from you for 30 days, we may pause the project. If we still cannot after a further 30 days (60 days in total), we may treat the project as cancelled by you under section 15, after telling you in writing.",
+            "You are responsible for the content and materials you give us and confirm you own them or have permission to use them, and that they are accurate and lawful and do not infringe anyone’s rights.",
+            "You are responsible for your business’s legal obligations on your website and in how you use it, such as your own privacy policy and terms, consent for marketing, product and pricing claims, accessibility, and licences for content you supply. We can point out obvious issues we notice, but we do not give legal advice.",
+            "Domains, hosting and third-party accounts should be in your name. Please do not send passwords by email or the contact form; we will give you a secure way to share access."
+          ]
+        ],
+        [
+          "Approval and launch",
+          [
+            "When we deliver a stage (for example the design, or the finished site for review) you will check it and either approve it or tell us in writing what does not match the agreed scope. If you do not respond within 10 business days, or if you launch or use the work publicly, the stage is treated as approved.",
+            "Approved work is final. Changing it later is a change under section 6."
+          ]
+        ],
+        [
+          "Our promises and the 60-day fix period",
+          [
+            "We will provide our services with reasonable skill and care, and the work we deliver will match the agreed scope in all material respects.",
+            "For 60 days after launch (or after handover, if there is no launch), we will fix, free of charge, any defect that stops the work operating as agreed. This does not cover problems caused by changes made by anyone other than us, by your content, by hosting, plugins or other third-party services, by updates to browsers, devices or platforms released after launch, or by misuse. Repairing or re-performing the work is your main remedy for a defect.",
+            "Results are not guaranteed. Search rankings, traffic, sales, conversions, uptime of third-party services and the outputs of AI features depend on things outside our control, so we do not promise particular outcomes.",
+            "Apart from what these Terms and your Project Agreement expressly say, and to the fullest extent the law allows, we give no other warranties or conditions."
+          ]
+        ],
+        [
+          "Use of AI tools",
+          [
+            "We use AI tools to assist with work such as code, copy and images. A person on our team reviews everything we deliver, and we remain responsible for it under these Terms.",
+            "We take reasonable care not to put your confidential information into AI tools beyond what the work needs, and where a tool offers a setting that stops your data being used to train its models, we use it.",
+            "AI features we build into your website (for example a chatbot or automation) can produce wrong or unexpected answers. You are responsible for deciding how to use them and for reviewing anything they produce before relying on it."
+          ]
+        ],
+        [
+          "Hosting and third-party services",
+          [
+            "Your website, or anything else we build for you, may rely on third-party services such as hosting, domains, email, payment providers, scheduling tools, plugins and AI providers. Their terms, prices, availability and changes are outside our control, and their fees are paid by you unless your proposal says otherwise.",
+            "We are not responsible for losses caused by a third-party service failing, changing or closing, but we will help you limit the effect where we reasonably can, which may be charged as a change."
+          ]
+        ],
+        [
+          "Intellectual property",
+          [
+            "The website, the dashboard and our own content, branding, tools, templates and reusable code (“Hectyk Materials”) belong to us.",
+            "When everything owed for a project is paid in full, you own the custom designs, custom code and content we created specifically for you, and we grant you a permanent, non-exclusive licence to use any Hectyk Materials included in them, as part of that work. Until then, you may use the work only to review it.",
+            "Unless a proposal or signed agreement says otherwise, anything we build outside the scope you agreed with us, without your involvement or input, belongs to Hectyk Digital Solutions. This includes ideas, designs, code and tools we develop on our own initiative. If you would like something of that kind to be yours, ask us in writing and we will confirm in writing whether and on what terms it will be transferred to you.",
+            "Third-party fonts, images, libraries and software stay under their own licences, which you must follow.",
+            "You keep ownership of the content and materials you supply, and give us permission to use them to do the work.",
+            "Unless you tell us in writing before launch, we may show the finished work and describe the project in our portfolio and marketing. We will never publish your confidential information or content you have not made public."
+          ]
+        ],
+        [
+          "Confidentiality",
+          [
+            "Each of us will keep confidential the other’s non-public business information shared during the work, use it only for the project, and share it only with people who need it for the project and are bound to keep it confidential. This does not apply to information that is public, was already known, is independently developed, or must be disclosed by law. This duty continues for 3 years after the project ends."
+          ]
+        ],
+        [
+          "Changes to these Terms",
+          [
+            "We may update these Terms. The “Last updated” date at the top shows when they last changed, and we will tell account holders by email about significant changes. Changes apply from the date they are published and do not change a Project Agreement you have already accepted."
+          ]
+        ],
+        [
+          "Cancelling or ending a project",
+          [
+            "You may cancel a project at any time by telling us in writing. The deposit is non-refundable: it secures your place in our schedule and is kept whether or not work has started, including if you cancel before we begin. Before you approve the design, you owe the deposit and, if the reasonable value of the work already done is more than the deposit, the difference (we will show you how we worked it out). After you approve the design, all stage payments up to and including the stage in progress are due in full, and are not refunded.",
+            "We may end a project or care plan by telling you in writing if you do not pay an overdue invoice within 14 days of a reminder, if you seriously or repeatedly break these Terms, if you ask us to do something unlawful or harmful, or if you behave abusively toward our team. Section 15.1 then applies as if you had cancelled.",
+            "If we end a project when you are not at fault, we will refund what you paid for work we have not yet done, including the deposit.",
+            "When a project ends, we hand over the work you have paid for, in its current state. Care plans can be cancelled by either of us with 30 days’ written notice; the current paid month is not refunded.",
+            "Sections that by their nature should continue after a project ends (including payment, intellectual property, confidentiality, limitation of liability, indemnity and disputes) continue."
+          ]
+        ],
+        [
+          "Limitation of liability",
+          [
+            "Nothing in these Terms limits or excludes liability for death or personal injury caused by negligence, for fraud, or for anything else that cannot be limited or excluded by law.",
+            "We are not liable for: loss of profit, revenue, business, opportunity, goodwill or anticipated savings; loss or corruption of data (please keep your own backups); or any indirect or consequential loss, in each case however it arises.",
+            "We are not liable for loss caused by your content, instructions or delays; by changes made to the work by anyone other than us; by third-party services; or by events outside our reasonable control.",
+            "Our total liability for all claims connected with a project, whatever the cause, is limited to the lower of: (a) the amount you have paid us for that project; and (b) J$500,000. For a care plan, it is limited to the amount you paid for that plan in the 6 months before the claim arose.",
+            "Any claim must be raised with us in writing, with reasonable detail, within 6 months after launch or handover of the work it concerns, or within 6 months after you first became aware (or should reasonably have become aware) of the problem, whichever is later. Claims raised after that cannot be brought.",
+            "These limits reflect our prices; we could not offer them if our liability were unlimited."
+          ]
+        ],
+        [
+          "Your responsibility for claims against us",
+          [
+            "You will compensate us for losses, damages and reasonable legal costs we suffer because of a claim by someone else arising from: content or materials you supplied; your instructions; how you use the website or other work we delivered (including your business’s compliance with the law); or your breach of these Terms. We will tell you promptly about any such claim and let you take part in handling it."
+          ]
+        ],
+        [
+          "Events outside our control",
+          [
+            "Neither of us is responsible for delay or failure caused by events outside our reasonable control, such as natural disasters, severe weather, power or internet outages, pandemics, government action, or failures of third-party services. The affected party will tell the other promptly and do what it reasonably can to limit the effect. If an event lasts more than 60 days, either of us may end the project under section 15 by written notice."
+          ]
+        ],
+        [
+          "Disputes",
+          [
+            "If a dispute arises, tell us in writing and we will both try in good faith to settle it within 30 days.",
+            "If it is not settled, either of us may refer it to mediation in Jamaica with a mediator we agree on (or, if we cannot agree, one appointed by the Dispute Resolution Foundation of Jamaica). Each of us pays our own costs and half of the mediator’s fees.",
+            "If mediation does not resolve it within 60 days of the referral, either of us may go to the courts of Jamaica, which have exclusive jurisdiction. These steps do not stop either of us from going to court for urgent relief, or us from recovering an unpaid invoice that is not in dispute."
+          ]
+        ],
+        [
+          "General",
+          [
+            "Your Project Agreement and these Terms are the whole agreement between us about the project, and replace earlier discussions. Statements on the website or in conversation are not part of the agreement unless included in your proposal.",
+            "If any part of these Terms is found unenforceable, the rest still applies, and that part applies to the greatest extent allowed.",
+            "If we do not enforce a right straight away, we can still enforce it later.",
+            "You may not transfer your rights or obligations without our written agreement. We may transfer ours to a company we form to run Hectyk Digital Solutions, and will tell you if we do. We may use trusted subcontractors, and remain responsible for their work.",
+            "Notices must be in writing; email is enough. Ours are sent to the email address on your account or proposal, and yours to the address at the end of this page.",
+            "These Terms are governed by the laws of Jamaica."
+          ]
+        ]
+      ]
+    },
+    "privacy": {
+      "title": "Privacy Policy",
+      "intro": "This Privacy Policy explains how Hectyk Digital Solutions (“Hectyk”, “we”, “us”) collects, uses, shares and protects personal information when you visit hectyk.com, contact us, create an account, use the client dashboard, pay an invoice, or subscribe to our newsletter. We have tried to say plainly what we do, and to collect only what we need.",
+      "sections": [
+        [
+          "Who we are",
+          [
+            "Hectyk Digital Solutions is a registered business name of Dashante Streete, a sole trader in Jamaica. We design and build websites and provide AI, automation and strategy services.",
+            "Hectyk Digital Solutions is the data controller for the personal information described in this policy, within the meaning of Jamaica’s Data Protection Act, 2020.",
+            "For questions about privacy, or to exercise any right described below, contact us at support@hectyk.com."
+          ]
+        ],
+        [
+          "Information we collect",
+          [
+            "Messages and enquiries. When you email, message or call us, we collect what you choose to share, such as your name, contact details and message, so that we can reply. Our contact form also asks how you heard about us; answering is optional, and we use it only to see which ways of reaching people work.",
+            "Your account. If you create an account we collect your name, email address and sign-in details. If you sign in with Google, we receive your name, email address and profile picture from Google; we never receive your Google password.",
+            "Your projects. When you use the client dashboard or work with us, we keep what you give us: your business details, project requests and the selections you make in the project configurator, answers to onboarding questions, meeting and support requests, approvals and feedback, and the contact details you provide. We also keep our proposals, project notes, task lists and the history of changes we make to your project.",
+            "Your agreement to our Terms & Conditions and this policy: the version, the date, and the IP address and browser used.",
+            "Team members. If you invite colleagues to your account, we collect the email addresses you give us. Only invite people who have agreed to it.",
+            "Files. Files you upload or send us, and deliverables we share with you.",
+            "Payments. All payments are made by bank transfer. We record that a payment was received, its amount and date, and the reference you used. We never collect or store card details.",
+            "Newsletter. If you subscribe on our website, we collect your email address. When you create a client account, we also add your account email address to the newsletter. You can turn that off at any time in your account settings, or with the link in any issue. If you have already unsubscribed, creating an account does not subscribe you again.",
+            "Technical information. Our servers record standard request information, such as IP address, browser type and time, for security and to keep the service running. If something breaks in your browser, an error report may be sent to us containing the error message and the page address."
+          ]
+        ],
+        [
+          "How we use information",
+          [
+            "To reply to enquiries and provide the services you ask for, including preparing proposals, delivering projects and supporting work after launch.",
+            "To run your account and the client dashboard, including signing you in, keeping your account secure and showing you notifications about your projects.",
+            "To take payments, issue invoices and receipts, and keep payment records.",
+            "To send emails about your enquiry, account or work with us (for example a receipt for your message, a proposal, an invoice, a payment receipt, a meeting confirmation or a file we shared) and the newsletter, if you subscribed or have a client account and have not turned it off.",
+            "To keep the service secure, prevent fraud and abuse (for example by limiting repeated form submissions), and find and fix faults.",
+            "To meet legal and accounting obligations, and to establish or defend legal claims.",
+            "We do not use your information for advertising, we do not sell it, and we do not make decisions about you that have legal or similarly significant effects using only automated means."
+          ]
+        ],
+        [
+          "Legal basis for processing",
+          [
+            "Where Jamaican law requires a lawful basis, we rely on: performing a contract with you or taking steps you ask for before one (for example running your account, preparing a proposal, delivering a project or taking a payment); your consent (for example when you tick the box on the contact form or subscribe to the newsletter on our website); our legal obligations (for example tax and accounting records); and our legitimate interests in running, securing and improving the service, in sending our newsletter to clients who have not turned it off, and in defending legal claims, balanced against your rights.",
+            "Where we rely on consent, you can withdraw it at any time. Withdrawing does not affect processing that already took place."
+          ]
+        ],
+        [
+          "Cookies and similar storage",
+          [
+            "We do not use advertising cookies or third-party analytics or tracking tools.",
+            "Essential sign-in cookies. When you sign in, our sign-in provider (Clerk) sets cookies that keep you signed in and protect your account. The dashboard cannot work without them, so they are not optional.",
+            "Preferences and drafts. Your browser stores a few things on your device, such as your light or dark theme and unfinished forms, so the site works as you left it. If you have an account, your dashboard preferences are also saved to it, so they follow you to other devices.",
+            "You can clear cookies and stored preferences in your browser settings. If you block the essential sign-in cookies, you will not be able to use the dashboard. If we add analytics or other optional tools in future, we will update this policy first and ask for your consent where the law requires it."
+          ]
+        ],
+        [
+          "Who we share information with",
+          [
+            "We do not sell personal information. We share it only with service providers who help us run Hectyk Digital Solutions, only as needed for the service they provide, and under terms that require them to protect it:",
+            "Clerk, for accounts and sign-in, and Google if you choose to sign in with Google.",
+            "Resend, to deliver our emails.",
+            "Cloudinary, to store files privately; files are only available through links that expire.",
+            "Our website hosting and database providers, which store the information described in this policy.",
+            "Our professional advisers, such as accountants and lawyers, where needed, under a duty of confidentiality.",
+            "We may also disclose information where the law requires it, to respond to valid legal requests, or to protect our rights, our clients, or the security of the service. If Hectyk Digital Solutions’ business is transferred, for example to a company we form, your information may transfer with it under this policy."
+          ]
+        ],
+        [
+          "International transfers",
+          [
+            "Some of our providers store or process information outside Jamaica, including in the United States. Where we transfer personal information outside Jamaica we use providers that apply recognised security standards, and we rely on their contract terms to protect it to a standard consistent with Jamaican law."
+          ]
+        ],
+        [
+          "Retention",
+          [
+            "Enquiries that do not lead to a project: up to 12 months, then deleted.",
+            "Accounts: for as long as your account is open. If you ask us to close it, we delete or anonymise your account information within 90 days, except records we must keep as described below.",
+            "If we have suspended an account, we keep a scrambled form of its email address after the account is deleted, only so the suspension still applies. It can’t be read as an email address.",
+            "Project records and files: while we work together and for up to 2 years after the project ends, so we can support the work we delivered and answer questions about it.",
+            "Invoices and payment records: for as long as Jamaican tax and accounting law requires (generally at least 7 years).",
+            "Newsletter addresses: until you unsubscribe or your account is deleted. After you unsubscribe, we keep a record of that so we do not write to you again.",
+            "Server logs and error reports: only as long as needed for security and fault-finding.",
+            "We may keep information longer where it is needed to establish or defend a legal claim. When information is no longer needed, we delete it or make it anonymous."
+          ]
+        ],
+        [
+          "Security",
+          [
+            "We use encrypted connections (HTTPS), access controls that limit who can see personal information, private file storage with links that expire, and a sign-in provider that protects passwords and supports secure sign-in.",
+            "No system is completely secure. If a breach affects your personal information in a way the law requires us to report, we will notify you and the Information Commissioner as the law requires.",
+            "Please keep your sign-in details private, and tell us straight away if you think someone else has used your account."
+          ]
+        ],
+        [
+          "Your rights",
+          [
+            "Subject to the Data Protection Act, 2020, you can ask us to: tell you what personal information we hold about you and give you a copy; correct information that is wrong or incomplete; delete information we no longer need; stop or restrict certain uses; stop sending you marketing; and stop processing that relies on your consent.",
+            "To make a request, email support@hectyk.com from the address linked to your account or enquiry. We may ask you to confirm your identity before we act. We will respond within 30 days, and will tell you if we need longer, or cannot fully agree, and why.",
+            "If you have an account, you can also download a copy of most of your information from your account settings.",
+            "You can unsubscribe from the newsletter at any time using the link in any newsletter email, in your account settings if you have an account, or by emailing us. Emails about your account, invoices or work with us are not marketing and continue while you have an account or are working with us.",
+            "If you are not satisfied with our response, you may complain to Jamaica’s Office of the Information Commissioner."
+          ]
+        ],
+        [
+          "Children",
+          [
+            "Our services are for businesses and adults. You must be 18 or older to create an account or engage us. We do not knowingly collect personal information from children; if you believe a child has given us information, contact us and we will delete it."
+          ]
+        ],
+        [
+          "Changes to this policy",
+          [
+            "We may update this policy as our services or the law change. The “Last updated” date at the top shows when it last changed. If a change significantly affects how we use your information, we will tell account holders by email before it takes effect."
+          ]
+        ]
+      ]
+    }
+  },
+  "3.1": {
+    "effective": "2026-12-26",
+    "terms": {
+      "title": "Terms & Conditions",
+      "intro": "These Terms & Conditions (“Terms”) apply when you use hectyk.com or the client dashboard, and to every project, care plan or other service you engage Hectyk Digital Solutions (“Hectyk”, “we”, “us”) to provide. “You” means the person using the website or, where you engage us for a business, that business. Please read them; they include limits on our liability (section 16), how disputes are handled (section 19), and what happens if a project is cancelled (section 15).",
+      "sections": [
+        [
+          "Who we are and how these Terms apply",
+          [
+            "Hectyk Digital Solutions is a registered business name of Dashante Streete, a sole trader in Jamaica. You can contact us at support@hectyk.com.",
+            "By using the website, creating an account or engaging us, you agree to these Terms and to our Privacy Policy. If you do not agree, please do not use the website or engage us.",
+            "If you engage us for a business, you confirm you are authorised to bind it to these Terms. You must be 18 or older.",
+            "Nothing in these Terms takes away rights that you have under Jamaican law (including as a consumer under the Consumer Protection Act) that cannot be excluded or limited by agreement."
+          ]
+        ],
+        [
+          "Using the website and your account",
+          [
+            "You may use the website and dashboard for lawful purposes only. You must not interfere with their operation or security, try to access areas or data you have not been given access to, upload harmful code, submit false information, or send automated or repeated requests intended to overload or probe the service.",
+            "Keep your sign-in details private. You are responsible for activity on your account, including by team members you invite, and must tell us promptly if you think your account has been misused.",
+            "We may limit, suspend or close access to protect the service, other clients or us, or if these Terms are broken. Where reasonable we will tell you first."
+          ]
+        ],
+        [
+          "Prices and promotions",
+          [
+            "Prices and tier descriptions on the website are a guide, not an offer we must accept. They are in Jamaican dollars (JMD) unless stated, and may change. The price that applies to your project is the one in the proposal you accept.",
+            "Fixed-fee services listed on our Pricing page, such as a website audit ($3,500) and logo design (from $5,000), are priced as shown there or in your proposal. Your proposal states when they are paid, and section 5 (late payment) and section 15 (the deposit) apply to them too.",
+            "If a price on the website is clearly wrong because of an error, we are not bound by it; we will tell you and you can choose whether to continue.",
+            "Promotions: at times we offer an amount off the price of an Essential, Pure, Momentum or Signature website tier. While a promotion runs, our Pricing page shows the amount, the last day, and how long we hold it. It is for new clients, for one project each. To get it, do one of these while the promotion runs: send us an enquiry, ask for a quote, send us a project brief, ask for a meeting, or start a project with us. Creating an account is not enough by itself.",
+            "We then hold that amount for you for two months from the first time you did so (unless the promotion says otherwise), to the end of the last day in Jamaica, or until the promotion ends if that is later. To use it, accept a proposal that includes it by that date. If we end or change a promotion, an amount we already hold for you does not change.",
+            "A promotion does not apply to custom quotations, care plans or add-ons, cannot be combined with any other discount, has no cash value, and is shown as a deduction in your proposal."
+          ]
+        ],
+        [
+          "Proposals and how a project agreement is formed",
+          [
+            "Before paid work starts we send a written proposal setting out the scope, deliverables, price, payment schedule and an estimated timeline. A proposal is valid for 30 days unless it says otherwise.",
+            "You accept a proposal by confirming in writing (email is enough) or by paying its deposit. Acceptance forms a binding agreement made up of the proposal and these Terms (the “Project Agreement”). Electronic acceptance and electronic records are valid and binding.",
+            "If the proposal (or a separate agreement we both sign) conflicts with these Terms, the proposal or signed agreement applies for that project. Nothing else, including your own terms of business, applies unless we agree to it in writing."
+          ]
+        ],
+        [
+          "Payment",
+          [
+            "Unless your proposal says otherwise, projects are paid in three stages: a 5% deposit before work starts, 10% when you approve the design, and the remaining 85% before launch or handover. The deposit secures your place in our schedule and is non-refundable once paid (see section 15). Each invoice states its amount and due date. Care plans are paid monthly in advance.",
+            "All payments are made by bank transfer to the account details we give you. Please use the invoice number as the payment reference. Bank charges for your transfer are yours to pay.",
+            "Late payment: if an invoice is not paid by its due date, we will remind you. If it is still unpaid 7 days after the due date, we may pause all work on your account and add a late fee of J$2,500 for that invoice. Paused time can move your timeline. We may also recover reasonable costs of collecting overdue amounts.",
+            "Until everything owed for a project is paid, we may hold back launch, handover, files, source code and account transfers.",
+            "If you dispute an invoice, tell us in writing within 7 days of receiving it and pay any part not in dispute. Please contact us before raising a chargeback with your bank; a chargeback for work we delivered, or for a payment you authorised, does not cancel what you owe, and we may suspend work and recover the amount.",
+            "Deposits are non-refundable, as set out in section 15. Any other refund we agree to is made by bank transfer and confirmed in writing."
+          ]
+        ],
+        [
+          "Scope, changes and revisions",
+          [
+            "We deliver the scope in your Project Agreement. Each tier includes the pages, revision rounds, forms, integrations and training described on our Tiers page and in your proposal.",
+            "A revision round is one consolidated set of changes from you, sent together. Feedback sent after a round has been completed counts toward the next round.",
+            "Anything outside the agreed scope, including extra revision rounds, new features, extra pages or changes to approved work, is a change. We will quote it (as an add-on or a separate quote) and only do it once you agree. Changes can affect the timeline."
+          ]
+        ],
+        [
+          "Your responsibilities",
+          [
+            "You will provide the content, information, access and decisions we need, accurately and on time, and give feedback and approvals within 5 business days of our request unless we agree otherwise. Timelines depend on this.",
+            "If we cannot get a response from you for 30 days, we may pause the project. If we still cannot after a further 30 days (60 days in total), we may treat the project as cancelled by you under section 15, after telling you in writing.",
+            "You are responsible for the content and materials you give us and confirm you own them or have permission to use them, and that they are accurate and lawful and do not infringe anyone’s rights.",
+            "You are responsible for your business’s legal obligations on your website and in how you use it, such as your own privacy policy and terms, consent for marketing, product and pricing claims, accessibility, and licences for content you supply. We can point out obvious issues we notice, but we do not give legal advice.",
+            "Domains, hosting and third-party accounts should be in your name. Please do not send passwords by email or the contact form; we will give you a secure way to share access."
+          ]
+        ],
+        [
+          "Approval and launch",
+          [
+            "When we deliver a stage (for example the design, or the finished site for review) you will check it and either approve it or tell us in writing what does not match the agreed scope. If you do not respond within 10 business days, or if you launch or use the work publicly, the stage is treated as approved.",
+            "Approved work is final. Changing it later is a change under section 6."
+          ]
+        ],
+        [
+          "Our promises and the 60-day fix period",
+          [
+            "We will provide our services with reasonable skill and care, and the work we deliver will match the agreed scope in all material respects.",
+            "For 60 days after launch (or after handover, if there is no launch), we will fix, free of charge, any defect that stops the work operating as agreed. This does not cover problems caused by changes made by anyone other than us, by your content, by hosting, plugins or other third-party services, by updates to browsers, devices or platforms released after launch, or by misuse. Repairing or re-performing the work is your main remedy for a defect.",
+            "Results are not guaranteed. Search rankings, traffic, sales, conversions, uptime of third-party services and the outputs of AI features depend on things outside our control, so we do not promise particular outcomes.",
+            "Apart from what these Terms and your Project Agreement expressly say, and to the fullest extent the law allows, we give no other warranties or conditions."
+          ]
+        ],
+        [
+          "Use of AI tools",
+          [
+            "We use AI tools to assist with work such as code, copy and images. A person on our team reviews everything we deliver, and we remain responsible for it under these Terms.",
+            "We take reasonable care not to put your confidential information into AI tools beyond what the work needs, and where a tool offers a setting that stops your data being used to train its models, we use it.",
+            "AI features we build into your website (for example a chatbot or automation) can produce wrong or unexpected answers. You are responsible for deciding how to use them and for reviewing anything they produce before relying on it."
+          ]
+        ],
+        [
+          "Hosting and third-party services",
+          [
+            "Your website, or anything else we build for you, may rely on third-party services such as hosting, domains, email, payment providers, scheduling tools, plugins and AI providers. Their terms, prices, availability and changes are outside our control, and their fees are paid by you unless your proposal says otherwise.",
+            "We are not responsible for losses caused by a third-party service failing, changing or closing, but we will help you limit the effect where we reasonably can, which may be charged as a change."
+          ]
+        ],
+        [
+          "Intellectual property",
+          [
+            "The website, the dashboard and our own content, branding, tools, templates and reusable code (“Hectyk Materials”) belong to us.",
+            "Hectyk Digital Solutions owns all designs, code and content we create for a project, including drafts and previews, until we receive the final payment and everything owed for the project is paid in full. Approving a design or paying a deposit or stage payment does not transfer ownership. Until then, you may use the work only to review it, and may not publish it, copy it or give it to anyone else to build from. Once everything is paid in full, you own the custom designs, custom code and content we created specifically for you, and we grant you a permanent, non-exclusive licence to use any Hectyk Materials included in them, as part of that work.",
+            "Unless a proposal or signed agreement says otherwise, anything we build outside the scope you agreed with us, without your involvement or input, belongs to Hectyk Digital Solutions. This includes ideas, designs, code and tools we develop on our own initiative. If you would like something of that kind to be yours, ask us in writing and we will confirm in writing whether and on what terms it will be transferred to you.",
+            "Third-party fonts, images, libraries and software stay under their own licences, which you must follow.",
+            "You keep ownership of the content and materials you supply, and give us permission to use them to do the work.",
+            "Unless you tell us in writing before launch, we may show the finished work and describe the project in our portfolio and marketing. We will never publish your confidential information or content you have not made public."
+          ]
+        ],
+        [
+          "Confidentiality",
+          [
+            "Each of us will keep confidential the other’s non-public business information shared during the work, use it only for the project, and share it only with people who need it for the project and are bound to keep it confidential. This does not apply to information that is public, was already known, is independently developed, or must be disclosed by law. This duty continues for 3 years after the project ends."
+          ]
+        ],
+        [
+          "Changes to these Terms",
+          [
+            "We may update these Terms. The “Last updated” date at the top shows when they last changed, and we will tell account holders by email about significant changes. Changes apply from the date they are published and do not change a Project Agreement you have already accepted."
+          ]
+        ],
+        [
+          "Cancelling or ending a project",
+          [
+            "You may cancel a project at any time by telling us in writing. The deposit is non-refundable: it secures your place in our schedule and is kept whether or not work has started, including if you cancel before we begin. Before you approve the design, you owe the deposit and, if the reasonable value of the work already done is more than the deposit, the difference (we will show you how we worked it out). After you approve the design, all stage payments up to and including the stage in progress are due in full, and are not refunded.",
+            "We may end a project or care plan by telling you in writing if you do not pay an overdue invoice within 14 days of a reminder, if you seriously or repeatedly break these Terms, if you ask us to do something unlawful or harmful, or if you behave abusively toward our team. Section 15.1 then applies as if you had cancelled.",
+            "If we end a project when you are not at fault, we will refund what you paid for work we have not yet done, including the deposit.",
+            "When a project ends early, we hand over the work you have paid for, in its current state, once everything owed under this section is paid. Ownership of it passes to you then, as section 12.2 says. Care plans can be cancelled by either of us with 30 days’ written notice; the current paid month is not refunded.",
+            "Sections that by their nature should continue after a project ends (including payment, intellectual property, confidentiality, limitation of liability, indemnity and disputes) continue."
+          ]
+        ],
+        [
+          "Limitation of liability",
+          [
+            "Nothing in these Terms limits or excludes liability for death or personal injury caused by negligence, for fraud, or for anything else that cannot be limited or excluded by law.",
+            "We are not liable for: loss of profit, revenue, business, opportunity, goodwill or anticipated savings; loss or corruption of data (please keep your own backups); or any indirect or consequential loss, in each case however it arises.",
+            "We are not liable for loss caused by your content, instructions or delays; by changes made to the work by anyone other than us; by third-party services; or by events outside our reasonable control.",
+            "Our total liability for all claims connected with a project, whatever the cause, is limited to the lower of: (a) the amount you have paid us for that project; and (b) J$500,000. For a care plan, it is limited to the amount you paid for that plan in the 6 months before the claim arose.",
+            "Any claim must be raised with us in writing, with reasonable detail, within 6 months after launch or handover of the work it concerns, or within 6 months after you first became aware (or should reasonably have become aware) of the problem, whichever is later. Claims raised after that cannot be brought.",
+            "These limits reflect our prices; we could not offer them if our liability were unlimited."
+          ]
+        ],
+        [
+          "Your responsibility for claims against us",
+          [
+            "You will compensate us for losses, damages and reasonable legal costs we suffer because of a claim by someone else arising from: content or materials you supplied; your instructions; how you use the website or other work we delivered (including your business’s compliance with the law); or your breach of these Terms. We will tell you promptly about any such claim and let you take part in handling it."
+          ]
+        ],
+        [
+          "Events outside our control",
+          [
+            "Neither of us is responsible for delay or failure caused by events outside our reasonable control, such as natural disasters, severe weather, power or internet outages, pandemics, government action, or failures of third-party services. The affected party will tell the other promptly and do what it reasonably can to limit the effect. If an event lasts more than 60 days, either of us may end the project under section 15 by written notice."
+          ]
+        ],
+        [
+          "Disputes",
+          [
+            "If a dispute arises, tell us in writing and we will both try in good faith to settle it within 30 days.",
+            "If it is not settled, either of us may refer it to mediation in Jamaica with a mediator we agree on (or, if we cannot agree, one appointed by the Dispute Resolution Foundation of Jamaica). Each of us pays our own costs and half of the mediator’s fees.",
+            "If mediation does not resolve it within 60 days of the referral, either of us may go to the courts of Jamaica, which have exclusive jurisdiction. These steps do not stop either of us from going to court for urgent relief, or us from recovering an unpaid invoice that is not in dispute."
+          ]
+        ],
+        [
+          "General",
+          [
+            "Your Project Agreement and these Terms are the whole agreement between us about the project, and replace earlier discussions. Statements on the website or in conversation are not part of the agreement unless included in your proposal.",
+            "If any part of these Terms is found unenforceable, the rest still applies, and that part applies to the greatest extent allowed.",
+            "If we do not enforce a right straight away, we can still enforce it later.",
+            "You may not transfer your rights or obligations without our written agreement. We may transfer ours to a company we form to run Hectyk Digital Solutions, and will tell you if we do. We may use trusted subcontractors, and remain responsible for their work.",
+            "Notices must be in writing; email is enough. Ours are sent to the email address on your account or proposal, and yours to the address at the end of this page.",
+            "These Terms are governed by the laws of Jamaica."
+          ]
+        ]
+      ]
+    },
+    "privacy": {
+      "title": "Privacy Policy",
+      "intro": "This Privacy Policy explains how Hectyk Digital Solutions (“Hectyk”, “we”, “us”) collects, uses, shares and protects personal information when you visit hectyk.com, contact us, create an account, use the client dashboard, pay an invoice, or subscribe to our newsletter. We have tried to say plainly what we do, and to collect only what we need.",
+      "sections": [
+        [
+          "Who we are",
+          [
+            "Hectyk Digital Solutions is a registered business name of Dashante Streete, a sole trader in Jamaica. We design and build websites and provide AI, automation and strategy services.",
+            "Hectyk Digital Solutions is the data controller for the personal information described in this policy, within the meaning of Jamaica’s Data Protection Act, 2020.",
+            "For questions about privacy, or to exercise any right described below, contact us at support@hectyk.com."
+          ]
+        ],
+        [
+          "Information we collect",
+          [
+            "Messages and enquiries. When you email, message or call us, we collect what you choose to share, such as your name, contact details and message, so that we can reply. Our contact form also asks how you heard about us; answering is optional, and we use it only to see which ways of reaching people work.",
+            "Your account. If you create an account we collect your name, email address and sign-in details. If you sign in with Google, we receive your name, email address and profile picture from Google; we never receive your Google password.",
+            "Your projects. When you use the client dashboard or work with us, we keep what you give us: your business details, project requests and the selections you make in the project configurator, answers to onboarding questions, meeting and support requests, approvals and feedback, and the contact details you provide. We also keep our proposals, project notes, task lists and the history of changes we make to your project.",
+            "Your agreement to our Terms & Conditions and this policy: the version, the date, and the IP address and browser used.",
+            "Team members. If you invite colleagues to your account, we collect the email addresses you give us. Only invite people who have agreed to it.",
+            "Files. Files you upload or send us, and deliverables we share with you.",
+            "Payments. All payments are made by bank transfer. We record that a payment was received, its amount and date, and the reference you used. We never collect or store card details.",
+            "Newsletter. If you subscribe on our website, we collect your email address. When you create a client account, we also add your account email address to the newsletter. You can turn that off at any time in your account settings, or with the link in any issue. If you have already unsubscribed, creating an account does not subscribe you again.",
+            "Technical information. Our servers record standard request information, such as IP address, browser type and time, for security and to keep the service running. If something breaks in your browser, an error report may be sent to us containing the error message and the page address."
+          ]
+        ],
+        [
+          "How we use information",
+          [
+            "To reply to enquiries and provide the services you ask for, including preparing proposals, delivering projects and supporting work after launch.",
+            "To run your account and the client dashboard, including signing you in, keeping your account secure and showing you notifications about your projects.",
+            "To take payments, issue invoices and receipts, and keep payment records.",
+            "To send emails about your enquiry, account or work with us (for example a receipt for your message, a proposal, an invoice, a payment receipt, a meeting confirmation or a file we shared) and the newsletter, if you subscribed or have a client account and have not turned it off.",
+            "To keep the service secure, prevent fraud and abuse (for example by limiting repeated form submissions), and find and fix faults.",
+            "To meet legal and accounting obligations, and to establish or defend legal claims.",
+            "We do not use your information for advertising, we do not sell it, and we do not make decisions about you that have legal or similarly significant effects using only automated means."
+          ]
+        ],
+        [
+          "Legal basis for processing",
+          [
+            "Where Jamaican law requires a lawful basis, we rely on: performing a contract with you or taking steps you ask for before one (for example running your account, preparing a proposal, delivering a project or taking a payment); your consent (for example when you tick the box on the contact form or subscribe to the newsletter on our website); our legal obligations (for example tax and accounting records); and our legitimate interests in running, securing and improving the service, in sending our newsletter to clients who have not turned it off, and in defending legal claims, balanced against your rights.",
+            "Where we rely on consent, you can withdraw it at any time. Withdrawing does not affect processing that already took place."
+          ]
+        ],
+        [
+          "Cookies and similar storage",
+          [
+            "We do not use advertising cookies or third-party analytics or tracking tools.",
+            "Essential sign-in cookies. When you sign in, our sign-in provider (Clerk) sets cookies that keep you signed in and protect your account. The dashboard cannot work without them, so they are not optional.",
+            "Preferences and drafts. Your browser stores a few things on your device, such as your light or dark theme and unfinished forms, so the site works as you left it. If you have an account, your dashboard preferences are also saved to it, so they follow you to other devices.",
+            "You can clear cookies and stored preferences in your browser settings. If you block the essential sign-in cookies, you will not be able to use the dashboard. If we add analytics or other optional tools in future, we will update this policy first and ask for your consent where the law requires it."
+          ]
+        ],
+        [
+          "Who we share information with",
+          [
+            "We do not sell personal information. We share it only with service providers who help us run Hectyk Digital Solutions, only as needed for the service they provide, and under terms that require them to protect it:",
+            "Clerk, for accounts and sign-in, and Google if you choose to sign in with Google.",
+            "Resend, to deliver our emails.",
+            "Cloudinary, to store files privately; files are only available through links that expire.",
+            "Our website hosting and database providers, which store the information described in this policy.",
+            "Our professional advisers, such as accountants and lawyers, where needed, under a duty of confidentiality.",
+            "We may also disclose information where the law requires it, to respond to valid legal requests, or to protect our rights, our clients, or the security of the service. If Hectyk Digital Solutions’ business is transferred, for example to a company we form, your information may transfer with it under this policy."
+          ]
+        ],
+        [
+          "International transfers",
+          [
+            "Some of our providers store or process information outside Jamaica, including in the United States. Where we transfer personal information outside Jamaica we use providers that apply recognised security standards, and we rely on their contract terms to protect it to a standard consistent with Jamaican law."
+          ]
+        ],
+        [
+          "Retention",
+          [
+            "Enquiries that do not lead to a project: up to 12 months, then deleted.",
+            "Accounts: for as long as your account is open. If you ask us to close it, we delete or anonymise your account information within 90 days, except records we must keep as described below.",
+            "If we have suspended an account, we keep a scrambled form of its email address after the account is deleted, only so the suspension still applies. It can’t be read as an email address.",
+            "Project records and files: while we work together and for up to 2 years after the project ends, so we can support the work we delivered and answer questions about it.",
+            "Invoices and payment records: for as long as Jamaican tax and accounting law requires (generally at least 7 years).",
+            "Newsletter addresses: until you unsubscribe or your account is deleted. After you unsubscribe, we keep a record of that so we do not write to you again.",
+            "Server logs and error reports: only as long as needed for security and fault-finding.",
+            "We may keep information longer where it is needed to establish or defend a legal claim. When information is no longer needed, we delete it or make it anonymous."
+          ]
+        ],
+        [
+          "Security",
+          [
+            "We use encrypted connections (HTTPS), access controls that limit who can see personal information, private file storage with links that expire, and a sign-in provider that protects passwords and supports secure sign-in.",
+            "No system is completely secure. If a breach affects your personal information in a way the law requires us to report, we will notify you and the Information Commissioner as the law requires.",
+            "Please keep your sign-in details private, and tell us straight away if you think someone else has used your account."
+          ]
+        ],
+        [
+          "Your rights",
+          [
+            "Subject to the Data Protection Act, 2020, you can ask us to: tell you what personal information we hold about you and give you a copy; correct information that is wrong or incomplete; delete information we no longer need; stop or restrict certain uses; stop sending you marketing; and stop processing that relies on your consent.",
+            "To make a request, email support@hectyk.com from the address linked to your account or enquiry. We may ask you to confirm your identity before we act. We will respond within 30 days, and will tell you if we need longer, or cannot fully agree, and why.",
+            "If you have an account, you can also download a copy of most of your information from your account settings.",
+            "You can unsubscribe from the newsletter at any time using the link in any newsletter email, in your account settings if you have an account, or by emailing us. Emails about your account, invoices or work with us are not marketing and continue while you have an account or are working with us.",
+            "If you are not satisfied with our response, you may complain to Jamaica’s Office of the Information Commissioner."
+          ]
+        ],
+        [
+          "Children",
+          [
+            "Our services are for businesses and adults. You must be 18 or older to create an account or engage us. We do not knowingly collect personal information from children; if you believe a child has given us information, contact us and we will delete it."
+          ]
+        ],
+        [
+          "Changes to this policy",
+          [
+            "We may update this policy as our services or the law change. The “Last updated” date at the top shows when it last changed. If a change significantly affects how we use your information, we will tell account holders by email before it takes effect."
+          ]
+        ]
+      ]
+    }
+  },
+  "3.2": {
+    "effective": "2027-01-15",
+    "terms": {
+      "title": "Terms & Conditions",
+      "intro": "These Terms & Conditions (“Terms”) apply when you use hectyk.com or the client dashboard, and to every project, care plan or other service you engage Hectyk Digital Solutions (“Hectyk”, “we”, “us”) to provide. “You” means the person using the website or, where you engage us for a business, that business. Please read them; they include limits on our liability (section 16), how disputes are handled (section 19), and what happens if a project is cancelled (section 15).",
+      "sections": [
+        [
+          "Who we are and how these Terms apply",
+          [
+            "Hectyk Digital Solutions is a registered business name of Dashante Streete, a sole trader in Jamaica. You can contact us at support@hectyk.com.",
+            "By using the website, creating an account or engaging us, you agree to these Terms and to our Privacy Policy. If you do not agree, please do not use the website or engage us.",
+            "If you engage us for a business, you confirm you are authorised to bind it to these Terms. You must be 18 or older.",
+            "Nothing in these Terms takes away rights that you have under Jamaican law (including as a consumer under the Consumer Protection Act) that cannot be excluded or limited by agreement."
+          ]
+        ],
+        [
+          "Using the website and your account",
+          [
+            "You may use the website and dashboard for lawful purposes only. You must not interfere with their operation or security, try to access areas or data you have not been given access to, upload harmful code, submit false information, or send automated or repeated requests intended to overload or probe the service.",
+            "Keep your sign-in details private. You are responsible for activity on your account, including by people you invite to your organization, and must tell us promptly if you think your account has been misused.",
+            "We may limit, suspend or close access to protect the service, other clients or us, or if these Terms are broken. Where reasonable we will tell you first."
+          ]
+        ],
+        [
+          "Prices and promotions",
+          [
+            "Prices and tier descriptions on the website are a guide, not an offer we must accept. They are in Jamaican dollars (JMD) unless stated, and may change. The price that applies to your project is the one in the proposal you accept.",
+            "Fixed-fee services listed on our Pricing page, such as a website audit ($3,500) and logo design (from $5,000), are priced as shown there or in your proposal. Your proposal states when they are paid, and section 5 (late payment) and section 15 (the deposit) apply to them too.",
+            "If a price on the website is clearly wrong because of an error, we are not bound by it; we will tell you and you can choose whether to continue.",
+            "Promotions: at times we offer an amount off the price of an Essential, Pure, Momentum or Signature website tier. While a promotion runs, our Pricing page shows the amount, the last day, and how long we hold it. It is for new clients, for one project each. To get it, do one of these while the promotion runs: send us an enquiry, ask for a quote, send us a project brief, ask for a meeting, or start a project with us. Creating an account is not enough by itself.",
+            "We then hold that amount for you for two months from the first time you did so (unless the promotion says otherwise), to the end of the last day in Jamaica, or until the promotion ends if that is later. To use it, accept a proposal that includes it by that date. If we end or change a promotion, an amount we already hold for you does not change.",
+            "A promotion does not apply to custom quotations, care plans or add-ons, cannot be combined with any other discount, has no cash value, and is shown as a deduction in your proposal."
+          ]
+        ],
+        [
+          "Proposals and how a project agreement is formed",
+          [
+            "Before paid work starts we send a written proposal setting out the scope, deliverables, price, payment schedule and an estimated timeline. A proposal is valid for 30 days unless it says otherwise.",
+            "You accept a proposal by confirming in writing (email is enough) or by paying its deposit. Acceptance forms a binding agreement made up of the proposal and these Terms (the “Project Agreement”). Electronic acceptance and electronic records are valid and binding.",
+            "If the proposal (or a separate agreement we both sign) conflicts with these Terms, the proposal or signed agreement applies for that project. Nothing else, including your own terms of business, applies unless we agree to it in writing."
+          ]
+        ],
+        [
+          "Payment",
+          [
+            "Unless your proposal says otherwise, projects are paid in three stages: a 5% deposit before work starts, 10% when you approve the design, and the remaining 85% before launch or handover. The deposit secures your place in our schedule and is non-refundable once paid (see section 15). Each invoice states its amount and due date. Care plans are paid monthly in advance.",
+            "All payments are made by bank transfer to the account details we give you. Please use the invoice number as the payment reference. Bank charges for your transfer are yours to pay.",
+            "Late payment: if an invoice is not paid by its due date, we will remind you. If it is still unpaid 7 days after the due date, we may pause all work on your account and add a late fee of J$2,500 for that invoice. Paused time can move your timeline. We may also recover reasonable costs of collecting overdue amounts.",
+            "Until everything owed for a project is paid, we may hold back launch, handover, files, source code and account transfers.",
+            "If you dispute an invoice, tell us in writing within 7 days of receiving it and pay any part not in dispute. Please contact us before raising a chargeback with your bank; a chargeback for work we delivered, or for a payment you authorised, does not cancel what you owe, and we may suspend work and recover the amount.",
+            "Deposits are non-refundable, as set out in section 15. Any other refund we agree to is made by bank transfer and confirmed in writing."
+          ]
+        ],
+        [
+          "Scope, changes and revisions",
+          [
+            "We deliver the scope in your Project Agreement. Each tier includes the pages, revision rounds, forms, integrations and training described on our Tiers page and in your proposal.",
+            "A revision round is one consolidated set of changes from you, sent together. Feedback sent after a round has been completed counts toward the next round.",
+            "Anything outside the agreed scope, including extra revision rounds, new features, extra pages or changes to approved work, is a change. We will quote it (as an add-on or a separate quote) and only do it once you agree. Changes can affect the timeline."
+          ]
+        ],
+        [
+          "Your responsibilities",
+          [
+            "You will provide the content, information, access and decisions we need, accurately and on time, and give feedback and approvals within 5 business days of our request unless we agree otherwise. Timelines depend on this.",
+            "If we cannot get a response from you for 30 days, we may pause the project. If we still cannot after a further 30 days (60 days in total), we may treat the project as cancelled by you under section 15, after telling you in writing.",
+            "You are responsible for the content and materials you give us and confirm you own them or have permission to use them, and that they are accurate and lawful and do not infringe anyone’s rights.",
+            "You are responsible for your business’s legal obligations on your website and in how you use it, such as your own privacy policy and terms, consent for marketing, product and pricing claims, accessibility, and licences for content you supply. We can point out obvious issues we notice, but we do not give legal advice.",
+            "Domains, hosting and third-party accounts should be in your name. Please do not send passwords by email or the contact form; we will give you a secure way to share access."
+          ]
+        ],
+        [
+          "Approval and launch",
+          [
+            "When we deliver a stage (for example the design, or the finished site for review) you will check it and either approve it or tell us in writing what does not match the agreed scope. If you do not respond within 10 business days, or if you launch or use the work publicly, the stage is treated as approved.",
+            "Approved work is final. Changing it later is a change under section 6."
+          ]
+        ],
+        [
+          "Our promises and the 60-day fix period",
+          [
+            "We will provide our services with reasonable skill and care, and the work we deliver will match the agreed scope in all material respects.",
+            "For 60 days after launch (or after handover, if there is no launch), we will fix, free of charge, any defect that stops the work operating as agreed. This does not cover problems caused by changes made by anyone other than us, by your content, by hosting, plugins or other third-party services, by updates to browsers, devices or platforms released after launch, or by misuse. Repairing or re-performing the work is your main remedy for a defect.",
+            "Results are not guaranteed. Search rankings, traffic, sales, conversions, uptime of third-party services and the outputs of AI features depend on things outside our control, so we do not promise particular outcomes.",
+            "Apart from what these Terms and your Project Agreement expressly say, and to the fullest extent the law allows, we give no other warranties or conditions."
+          ]
+        ],
+        [
+          "Use of AI tools",
+          [
+            "We use AI tools to assist with work such as code, copy and images. A person on our team reviews everything we deliver, and we remain responsible for it under these Terms.",
+            "We take reasonable care not to put your confidential information into AI tools beyond what the work needs, and where a tool offers a setting that stops your data being used to train its models, we use it.",
+            "AI features we build into your website (for example a chatbot or automation) can produce wrong or unexpected answers. You are responsible for deciding how to use them and for reviewing anything they produce before relying on it."
+          ]
+        ],
+        [
+          "Hosting and third-party services",
+          [
+            "Your website, or anything else we build for you, may rely on third-party services such as hosting, domains, email, payment providers, scheduling tools, plugins and AI providers. Their terms, prices, availability and changes are outside our control, and their fees are paid by you unless your proposal says otherwise.",
+            "We are not responsible for losses caused by a third-party service failing, changing or closing, but we will help you limit the effect where we reasonably can, which may be charged as a change."
+          ]
+        ],
+        [
+          "Intellectual property",
+          [
+            "The website, the dashboard and our own content, branding, icons, components, tools, templates and reusable code (“Hectyk Materials”) belong to us.",
+            "Hectyk Digital Solutions owns all designs, code and content we create for a project, including drafts and previews, until we receive the final payment and everything owed for the project is paid in full. Approving a design or paying a deposit or stage payment does not transfer ownership. Until then, you may use the work only to review it, and may not publish it, copy it or give it to anyone else to build from. Once everything is paid in full, you own the custom designs, custom code and content we created specifically for you, and you may use any Hectyk Materials included in them as section 12.7 says.",
+            "Unless a proposal or signed agreement says otherwise, anything we build outside the scope you agreed with us, without your involvement or input, belongs to Hectyk Digital Solutions. This includes ideas, designs, code and tools we develop on our own initiative. If you would like something of that kind to be yours, ask us in writing and we will confirm in writing whether and on what terms it will be transferred to you.",
+            "Third-party fonts, images, libraries and software stay under their own licences, which you must follow.",
+            "You keep ownership of the content and materials you supply, and give us permission to use them to do the work.",
+            "Unless you tell us in writing before launch, we may show the finished work and describe the project in our portfolio and marketing. We will never publish your confidential information or content you have not made public.",
+            "Your licence to use Hectyk Materials starts once everything owed for the project is paid in full. It is non-exclusive and covers only the work they are included in: you may not reuse them elsewhere, or sell or share them separately. Your proposal says who maintains the finished work. If your team maintains it, or your proposal does not say, the licence is permanent, and your team, or anyone working for you, may maintain and change the work. If we maintain it, the licence lasts for as long as we maintain it or provide other services for it. If you end those services, you have 60 days from the date they end to remove or replace the Hectyk Materials, and the licence continues until then. The work we created specifically for you stays yours either way."
+          ]
+        ],
+        [
+          "Confidentiality",
+          [
+            "Each of us will keep confidential the other’s non-public business information shared during the work, use it only for the project, and share it only with people who need it for the project and are bound to keep it confidential. This does not apply to information that is public, was already known, is independently developed, or must be disclosed by law. This duty continues for 3 years after the project ends."
+          ]
+        ],
+        [
+          "Changes to these Terms",
+          [
+            "We may update these Terms. The “Last updated” date at the top shows when they last changed, and we will tell account holders by email about significant changes. Changes apply from the effective date shown at the top and do not change a Project Agreement you have already accepted."
+          ]
+        ],
+        [
+          "Cancelling or ending a project",
+          [
+            "You may cancel a project at any time by telling us in writing. The deposit is non-refundable: it secures your place in our schedule and is kept whether or not work has started, including if you cancel before we begin. Before you approve the design, you owe the deposit and, if the reasonable value of the work already done is more than the deposit, the difference (we will show you how we worked it out). After you approve the design, all stage payments up to and including the stage in progress are due in full, and are not refunded.",
+            "We may end a project or care plan by telling you in writing if you do not pay an overdue invoice within 14 days of a reminder, if you seriously or repeatedly break these Terms, if you ask us to do something unlawful or harmful, or if you behave abusively toward our team. Section 15.1 then applies as if you had cancelled.",
+            "If we end a project when you are not at fault, we will refund what you paid for work we have not yet done, including the deposit.",
+            "When a project ends early, we hand over the work you have paid for, in its current state, once everything owed under this section is paid. Ownership of it passes to you then, as section 12.2 says. Care plans can be cancelled by either of us with 30 days’ written notice; the current paid month is not refunded. Section 12.7 says what then happens to the Hectyk Materials in work we maintain.",
+            "Sections that by their nature should continue after a project ends (including payment, intellectual property, confidentiality, limitation of liability, indemnity and disputes) continue."
+          ]
+        ],
+        [
+          "Limitation of liability",
+          [
+            "Nothing in these Terms limits or excludes liability for death or personal injury caused by negligence, for fraud, or for anything else that cannot be limited or excluded by law.",
+            "We are not liable for: loss of profit, revenue, business, opportunity, goodwill or anticipated savings; loss or corruption of data (please keep your own backups); or any indirect or consequential loss, in each case however it arises.",
+            "We are not liable for loss caused by your content, instructions or delays; by changes made to the work by anyone other than us; by third-party services; or by events outside our reasonable control.",
+            "Our total liability for all claims connected with a project, whatever the cause, is limited to the lower of: (a) the amount you have paid us for that project; and (b) J$500,000. For a care plan, it is limited to the amount you paid for that plan in the 6 months before the claim arose.",
+            "Any claim must be raised with us in writing, with reasonable detail, within 6 months after launch or handover of the work it concerns, or within 6 months after you first became aware (or should reasonably have become aware) of the problem, whichever is later. Claims raised after that cannot be brought.",
+            "These limits reflect our prices; we could not offer them if our liability were unlimited."
+          ]
+        ],
+        [
+          "Your responsibility for claims against us",
+          [
+            "You will compensate us for losses, damages and reasonable legal costs we suffer because of a claim by someone else arising from: content or materials you supplied; your instructions; how you use the website or other work we delivered (including your business’s compliance with the law); or your breach of these Terms. We will tell you promptly about any such claim and let you take part in handling it."
+          ]
+        ],
+        [
+          "Events outside our control",
+          [
+            "Neither of us is responsible for delay or failure caused by events outside our reasonable control, such as natural disasters, severe weather, power or internet outages, pandemics, government action, or failures of third-party services. The affected party will tell the other promptly and do what it reasonably can to limit the effect. If an event lasts more than 60 days, either of us may end the project under section 15 by written notice."
+          ]
+        ],
+        [
+          "Disputes",
+          [
+            "If a dispute arises, tell us in writing and we will both try in good faith to settle it within 30 days.",
+            "If it is not settled, either of us may refer it to mediation in Jamaica with a mediator we agree on (or, if we cannot agree, one appointed by the Dispute Resolution Foundation of Jamaica). Each of us pays our own costs and half of the mediator’s fees.",
+            "If mediation does not resolve it within 60 days of the referral, either of us may go to the courts of Jamaica, which have exclusive jurisdiction. These steps do not stop either of us from going to court for urgent relief, or us from recovering an unpaid invoice that is not in dispute."
+          ]
+        ],
+        [
+          "General",
+          [
+            "Your Project Agreement and these Terms are the whole agreement between us about the project, and replace earlier discussions. Statements on the website or in conversation are not part of the agreement unless included in your proposal.",
+            "If any part of these Terms is found unenforceable, the rest still applies, and that part applies to the greatest extent allowed.",
+            "If we do not enforce a right straight away, we can still enforce it later.",
+            "You may not transfer your rights or obligations without our written agreement. We may transfer ours to a company we form to run Hectyk Digital Solutions, and will tell you if we do. We may use trusted subcontractors, and remain responsible for their work.",
+            "Notices must be in writing; email is enough. Ours are sent to the email address on your account or proposal, and yours to the address at the end of this page.",
+            "These Terms are governed by the laws of Jamaica."
+          ]
+        ]
+      ]
+    },
+    "privacy": {
+      "title": "Privacy Policy",
+      "intro": "This Privacy Policy explains how Hectyk Digital Solutions (“Hectyk”, “we”, “us”) collects, uses, shares and protects personal information when you visit hectyk.com, contact us, create an account, use the client dashboard, pay an invoice, or subscribe to our newsletter. We have tried to say plainly what we do, and to collect only what we need.",
+      "sections": [
+        [
+          "Who we are",
+          [
+            "Hectyk Digital Solutions is a registered business name of Dashante Streete, a sole trader in Jamaica. We design and build websites and provide AI, automation and strategy services.",
+            "Hectyk Digital Solutions is the data controller for the personal information described in this policy, within the meaning of Jamaica’s Data Protection Act, 2020.",
+            "For questions about privacy, or to exercise any right described below, contact us at support@hectyk.com."
+          ]
+        ],
+        [
+          "Information we collect",
+          [
+            "Messages and enquiries. When you email, message or call us, we collect what you choose to share, such as your name, contact details and message, so that we can reply. Our contact form also asks how you heard about us; answering is optional, and we use it only to see which ways of reaching people work.",
+            "Your account. If you create an account we collect your name, email address and sign-in details. If you sign in with Google, we receive your name, email address and profile picture from Google; we never receive your Google password.",
+            "Your projects. When you use the client dashboard or work with us, we keep what you give us: your business details, project requests and the selections you make in the project configurator, answers to onboarding questions, meeting and support requests, approvals and feedback, and the contact details you provide. We also keep our proposals, project notes, task lists and the history of changes we make to your project.",
+            "Your agreement to our Terms & Conditions and this policy: the version, the date, and the IP address and browser used. If you sign out instead of agreeing, we record the version, the date and how many times.",
+            "Your organization. If you add them, we keep your organization’s name, logo, industry, website and address, and a billing contact’s name and email address, which we use to send that person invoices and payment reminders. Everyone in the organization can see these details.",
+            "People you invite. If you invite colleagues to your organization, we collect the email addresses you give us, and keep each person’s role, departments and the projects they can see. People in your organization can see who else is in it, and its owner and admins can see what was done there and by whom. Only invite people, or name a billing contact, who have agreed to it.",
+            "Files. Files you upload or send us, and deliverables we share with you.",
+            "Payments. All payments are made by bank transfer. We record that a payment was received, its amount and date, and the reference you used. We never collect or store card details.",
+            "Newsletter. If you subscribe on our website, we collect your email address. When you create a client account, we also add your account email address to the newsletter. You can turn that off at any time in your account settings, or with the link in any issue. If you have already unsubscribed, creating an account does not subscribe you again.",
+            "Technical information. Our servers record standard request information, such as IP address, browser type and time, for security and to keep the service running. If something breaks in your browser, an error report may be sent to us containing the error message and the page address."
+          ]
+        ],
+        [
+          "How we use information",
+          [
+            "To reply to enquiries and provide the services you ask for, including preparing proposals, delivering projects and supporting work after launch.",
+            "To run your account and the client dashboard, including signing you in, keeping your account secure and showing you notifications about your projects.",
+            "To take payments, issue invoices and receipts, and keep payment records.",
+            "To send emails about your enquiry, account or work with us (for example a receipt for your message, a proposal, an invoice, a payment receipt, a meeting confirmation or a file we shared) and the newsletter, if you subscribed or have a client account and have not turned it off.",
+            "To keep the service secure, prevent fraud and abuse (for example by limiting repeated form submissions), and find and fix faults.",
+            "To meet legal and accounting obligations, and to establish or defend legal claims.",
+            "We do not use your information for advertising, we do not sell it, and we do not make decisions about you that have legal or similarly significant effects using only automated means."
+          ]
+        ],
+        [
+          "Legal basis for processing",
+          [
+            "Where Jamaican law requires a lawful basis, we rely on: performing a contract with you or taking steps you ask for before one (for example running your account, preparing a proposal, delivering a project or taking a payment); your consent (for example when you tick the box on the contact form or subscribe to the newsletter on our website); our legal obligations (for example tax and accounting records); and our legitimate interests in running, securing and improving the service, in sending our newsletter to clients who have not turned it off, and in defending legal claims, balanced against your rights.",
+            "Where we rely on consent, you can withdraw it at any time. Withdrawing does not affect processing that already took place."
+          ]
+        ],
+        [
+          "Cookies and similar storage",
+          [
+            "We do not use advertising cookies or third-party analytics or tracking tools.",
+            "Essential sign-in cookies. When you sign in, our sign-in provider (Clerk) sets cookies that keep you signed in and protect your account. The dashboard cannot work without them, so they are not optional.",
+            "Preferences and drafts. Your browser stores a few things on your device, such as your light or dark theme and unfinished forms, so the site works as you left it. If you have an account, your dashboard preferences are also saved to it, so they follow you to other devices.",
+            "You can clear cookies and stored preferences in your browser settings. If you block the essential sign-in cookies, you will not be able to use the dashboard. If we add analytics or other optional tools in future, we will update this policy first and ask for your consent where the law requires it."
+          ]
+        ],
+        [
+          "Who we share information with",
+          [
+            "We do not sell personal information. We share it only with service providers who help us run Hectyk Digital Solutions, only as needed for the service they provide, and under terms that require them to protect it:",
+            "Clerk, for accounts and sign-in, and Google if you choose to sign in with Google.",
+            "Resend, to deliver our emails.",
+            "Cloudinary, to store files privately; files are only available through links that expire.",
+            "Our website hosting and database providers, which store the information described in this policy.",
+            "Our professional advisers, such as accountants and lawyers, where needed, under a duty of confidentiality.",
+            "We may also disclose information where the law requires it, to respond to valid legal requests, or to protect our rights, our clients, or the security of the service. If Hectyk Digital Solutions’ business is transferred, for example to a company we form, your information may transfer with it under this policy."
+          ]
+        ],
+        [
+          "International transfers",
+          [
+            "Some of our providers store or process information outside Jamaica, including in the United States. Where we transfer personal information outside Jamaica we use providers that apply recognised security standards, and we rely on their contract terms to protect it to a standard consistent with Jamaican law."
+          ]
+        ],
+        [
+          "Retention",
+          [
+            "Enquiries that do not lead to a project: up to 12 months, then deleted.",
+            "Accounts: for as long as your account is open. If you ask us to close it, we delete or anonymise your account information within 90 days, except records we must keep as described below.",
+            "If we have suspended an account, we keep a scrambled form of its email address after the account is deleted, only so the suspension still applies. It can’t be read as an email address.",
+            "Project records and files: while we work together and for up to 2 years after the project ends, so we can support the work we delivered and answer questions about it.",
+            "Invoices and payment records: for as long as Jamaican tax and accounting law requires (generally at least 7 years).",
+            "Newsletter addresses: until you unsubscribe or your account is deleted. After you unsubscribe, we keep a record of that so we do not write to you again.",
+            "Server logs and error reports: only as long as needed for security and fault-finding.",
+            "We may keep information longer where it is needed to establish or defend a legal claim. When information is no longer needed, we delete it or make it anonymous."
+          ]
+        ],
+        [
+          "Security",
+          [
+            "We use encrypted connections (HTTPS), access controls that limit who can see personal information, private file storage with links that expire, and a sign-in provider that protects passwords and supports secure sign-in.",
+            "No system is completely secure. If a breach affects your personal information in a way the law requires us to report, we will notify you and the Information Commissioner as the law requires.",
+            "Please keep your sign-in details private, and tell us straight away if you think someone else has used your account."
+          ]
+        ],
+        [
+          "Your rights",
+          [
+            "Subject to the Data Protection Act, 2020, you can ask us to: tell you what personal information we hold about you and give you a copy; correct information that is wrong or incomplete; delete information we no longer need; stop or restrict certain uses; stop sending you marketing; and stop processing that relies on your consent.",
+            "To make a request, email support@hectyk.com from the address linked to your account or enquiry. We may ask you to confirm your identity before we act. We will respond within 30 days, and will tell you if we need longer, or cannot fully agree, and why.",
+            "If you have an account, you can also download a copy of most of your information from your account settings.",
+            "You can unsubscribe from the newsletter at any time using the link in any newsletter email, in your account settings if you have an account, or by emailing us. Emails about your account, invoices or work with us are not marketing and continue while you have an account or are working with us.",
+            "If you are not satisfied with our response, you may complain to Jamaica’s Office of the Information Commissioner."
+          ]
+        ],
+        [
+          "Children",
+          [
+            "Our services are for businesses and adults. You must be 18 or older to create an account or engage us. We do not knowingly collect personal information from children; if you believe a child has given us information, contact us and we will delete it."
+          ]
+        ],
+        [
+          "Changes to this policy",
+          [
+            "We may update this policy as our services or the law change. The “Last updated” date at the top shows when it last changed. If a change significantly affects how we use your information, we will tell account holders by email before it takes effect."
+          ]
+        ]
+      ]
+    }
+  }
+}

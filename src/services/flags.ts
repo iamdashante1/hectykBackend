@@ -17,7 +17,7 @@ export const FLAGS = {
   meetings: { group: 'Client portal', label: 'Meeting requests', about: 'Clients asking for a meeting. You can still schedule them.', off: 'Meeting requests are paused right now. Please check back soon.' },
   support: { group: 'Client portal', label: 'Support requests', about: 'Clients opening a new request', off: 'Support requests are paused right now. Please email us instead.' },
   uploads: { group: 'Client portal', label: 'File uploads', about: 'Clients adding files. Downloads keep working.', off: 'File uploads are paused right now. Please check back soon.' },
-  'team-invites': { group: 'Client portal', label: 'Team invitations', about: 'Clients inviting people to their account', off: 'Team invitations are paused right now. Please check back soon.' },
+  'team-invites': { group: 'Client portal', label: 'Invitations', about: 'Clients inviting people to their organization', off: 'Invitations are paused right now. Please check back soon.' },
   'invoice-reminders': { group: 'Automatic', label: 'Invoice reminders', about: 'Emails about invoices that are due or late' },
   'meeting-reminders': { group: 'Automatic', label: 'Meeting reminders', about: 'Emails before a meeting' },
   'problem-alerts': { group: 'Automatic', label: 'Problem alerts', about: 'A notification to the team when the website or the API has an error' },

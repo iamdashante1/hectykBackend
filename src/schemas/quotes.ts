@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { answersSchema } from '../schemas/configurator.js';
 
+/** Who maintains the finished work: us, or the client's own team (Terms 12.7). */
+const upkeep = z.enum(['hectyk', 'client']).optional();
 /** Request validation for routes/quotes.ts. */
 export const requestSchema = z.object({
   tierId: z.string().min(1).max(40),
@@ -12,6 +14,7 @@ export const requestSchema = z.object({
   // Configurator extras, all optional so the plain add-on quote keeps working.
   answers: answersSchema.optional(),
   growthModule: z.string().max(20).optional(),
+  upkeep,
   carePlanId: z.string().max(40).optional(),
   catalogVersion: z.number().int().optional(),
   idempotencyKey: z.string().min(8).max(80).optional(),
@@ -31,6 +34,7 @@ const pricing = {
   discount: z.number().int().min(0).max(100_000_000).default(0),
   useOffer: z.boolean().optional(), // take the promo this client is entitled to; the server decides the amount
   growthModule: z.string().max(20).optional(),
+  upkeep,
   notes: z.string().trim().max(3000).optional(),
   validUntil: z.coerce.date().optional(),
 };
@@ -49,6 +53,7 @@ export const versionSchema = z.object({
   discount: pricing.discount.removeDefault().optional(),
   useOffer: pricing.useOffer,
   growthModule: pricing.growthModule,
+  upkeep,
   notes: z.string().trim().max(3000).nullable().optional(),
   validUntil: z.coerce.date().nullable().optional(),
   title: z.string().trim().min(1).max(200).optional(),

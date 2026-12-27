@@ -78,7 +78,7 @@ export function clientQuote(q: QuoteDoc, canAnswer: boolean) {
     // Only what was really sent to them can be accepted (not an old quote marked by hand).
     canAnswer: canAnswer && state === 'ready' && !!q.viewTokenHash,
     ...(v ? { version: {
-      n: v.n, lines: v.lines.map(line), discount: v.discount, discountLabel: v.discount ? discountLabel(v) : undefined, oneTimeTotal: v.oneTimeTotal, monthlyTotal: v.monthlyTotal,
+      n: v.n, lines: v.lines.map(line), discount: v.discount, discountLabel: v.discount ? discountLabel(v) : undefined, oneTimeTotal: v.oneTimeTotal, monthlyTotal: v.monthlyTotal, upkeep: v.upkeep ?? undefined,
       notes: v.notes ?? undefined, validUntil: v.validUntil ?? undefined, sentAt: v.sentAt ?? undefined,
     } } : {}),
     // Once we start on it the stored lines are our draft, so what they asked for is shown only until then.

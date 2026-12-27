@@ -20,7 +20,7 @@ import { deliveryChanged, milestonesCompleted, projectStatusChanged } from '../s
 import { milestones, preferencesSchema, projectCreateSchema, projectRequestSchema } from '../schemas/projects.js';
 import { tasksFollow } from '../services/milestoneTasks.js';
 import { claimProject, ensureCodes, tellStaffJoined } from '../services/projectClaims.js';
-import { mustBeOpen, removedIds } from '../services/projectRemoval.js';
+import { mustBeOpen, mustBeRunning, removedIds } from '../services/projectRemoval.js';
 import { recordEngagement } from '../services/offers.js';
 import { ownerOnly } from './team.js';
 import { ALLOWED, WORKING } from './projectAsks.js';
@@ -69,7 +69,7 @@ export const postProjectRequest: RequestHandler = async (req, res, next) => {
     await recordEngagement({ account: owner }, 'brief');
     await audit(req, 'project.request', p.id, `Client asked for "${p.name}" (${b.type})`);
     // A member limited to some projects can always see the ones they asked for.
-    if (limitedProjects(req)) await Membership.updateOne({ memberId: req.principal!.clerkUserId }, { $addToSet: { projectIds: p.id } });
+    if (limitedProjects(req)) await Membership.updateOne({ memberId: req.principal!.clerkUserId, ownerId: owner }, { $addToSet: { projectIds: p.id } });
     await teamEvent(req, owner, { kind: 'project_request', summary: `Asked for a new project: ${p.name}`, projectId: p.id, url: `/portal/projects/${p.id}` });
     await notifyStaff({ title: `New project request: ${p.name}`, body: `${b.type}. ${b.goal.slice(0, 140)}`, url: `/(app)/project/${p.id}` }); // a screen in the team's mobile app, like every staff alert
     res.status(201).json({ data: p });
@@ -81,7 +81,7 @@ export const postProjectClaim: RequestHandler = async (req, res, next) => {
   try {
     ownerOnly(req);
     const { code } = z.object({ code: z.string().trim().min(1, 'Enter your project ID').max(40) }).parse(req.body);
-    const me = req.principal!.clerkUserId;
+    const me = ownerOf(req);
     const r = await claimProject(code, me);
     if (r.client) {
       await audit(req, 'client.link', me, `${r.client.name} joined with a project ID (${r.records} records moved)`);
@@ -95,7 +95,7 @@ export const postProjectClaim: RequestHandler = async (req, res, next) => {
 export const postProjects: RequestHandler = async (req, res, next) => {
   try {
     const b = projectCreateSchema.parse(req.body);
-    const p = await Project.create({ clerkUserId: b.clerkUserId, name: b.name, tierId: b.tierId, milestones: b.milestones, status: b.status, ...(b.website ? { addedFinished: true } : {}) });
+    const p = await Project.create({ clerkUserId: b.clerkUserId, name: b.name, tierId: b.tierId, upkeep: b.upkeep, milestones: b.milestones, status: b.status, ...(b.website ? { addedFinished: true } : {}) });
     if (b.website) {
       // Already live: recorded quietly, with no email or alert to the client.
       try { await Handover.create({ clerkUserId: b.clerkUserId, projectId: p.id, liveUrl: b.website.url, launchedAt: b.website.launchedAt }); }
@@ -112,7 +112,7 @@ export const postProjects: RequestHandler = async (req, res, next) => {
     }
     await audit(req, 'project.create', p.id, pitch ? `Pitch "${p.name}" created` : `Project "${p.name}" created`);
     if (!pitch) {
-      const data = { project_name: p.name, project_url: portalLink(`/projects/${p.id}`) };
+      const data = { project_name: p.name, project_url: portalLink(`/projects/${p.id}`, p.clerkUserId) };
       if (b.clientEmail) await notify({ to: b.clientEmail, recipientId: b.clerkUserId, template: 'project-created', data, dedupeKey: `project-created-${p.id}` });
       await emailTeam({ ownerId: b.clerkUserId, template: 'project-created', data, dedupeKey: `project-created-${p.id}`, projectId: p.id, alreadySent: [b.clientEmail] });
     }
@@ -125,6 +125,11 @@ export const patchById: RequestHandler = async (req, res, next) => {
     const b = z.object({ status: z.enum(PROJECT_STATUSES).exclude(['cancelled']).optional(), milestones: milestones.optional() }).parse(req.body);
     const p = mustBeOpen(await Project.findById(idParam(req)));
     const before = p.status;
+    // Cancelled: it can only be opened again, at a stage of work (or as the request it was).
+    if (before === 'cancelled') {
+      if (!b.status) mustBeRunning(p);
+      else if (![...WORKING, 'paused', ...(p.cancelledFrom === 'requested' ? ['requested'] : [])].includes(b.status)) throw new HttpError(409, 'cancelled', 'A cancelled project can only be reopened at a stage of work.');
+    }
     const beforeMilestones = p.milestones.map((m) => ({ title: m.title, done: m.done }));
     if (b.status) p.status = b.status;
     if (b.status === 'launched' && before !== 'launched' && !p.addedFinished && !p.reviewAsk) p.set('reviewAsk', { since: new Date() });
@@ -133,7 +138,7 @@ export const patchById: RequestHandler = async (req, res, next) => {
       if (before === 'cancelled') p.set({ cancelledFrom: undefined, cancelledAt: undefined, cancelReason: undefined, clientHiddenAt: undefined, restoredAt: undefined }); // opened again
       if (p.ask && !ALLOWED[p.ask.kind].includes(b.status)) p.set('ask', undefined); // e.g. asked to pause, and now it is
     }
-    p.$where = { removedAt: null, ...(b.status && b.status !== before ? { status: before } : {}) }; // it may have been cancelled or removed a moment ago
+    p.$where = { removedAt: null, status: before }; // it may have been cancelled or removed a moment ago
     if (b.milestones) p.set('milestones', b.milestones);
     await p.save().catch((e: unknown) => { throw e instanceof mongoose.Error.DocumentNotFoundError ? new HttpError(409, 'changed', 'This project just changed. Open it again first.') : e; });
     if (b.milestones) await tasksFollow(p.id, beforeMilestones.map((m) => m.title), b.milestones.map((m) => m.title));
@@ -166,6 +171,7 @@ export const patchDeliveryById: RequestHandler = async (req, res, next) => {
     const d = await DeliveryItem.findById(idParam(req));
     if (!d) throw notFound('Delivery item');
     if (d.projectId && (await removedIds(d.clerkUserId)).includes(String(d.projectId))) throw new HttpError(409, 'removed', 'This project was removed. Restore it first.');
+    if (d.projectId && (await Project.exists({ _id: d.projectId, status: 'cancelled' }))) throw new HttpError(409, 'cancelled', 'This project is cancelled. Reopen it first.');
     const beforeStatus = d.status;
     d.status = b.status;
     if (b.note !== undefined) d.note = b.note;

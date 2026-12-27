@@ -7,12 +7,13 @@ import { Meeting } from '../models/Desk.js';
 import { Invoice } from '../models/Invoice.js';
 import { Retainer } from '../models/Retainer.js';
 import { Quote } from '../models/Quote.js';
-import { Invitation, Membership } from '../models/Team.js';
+import { Invitation, Membership, Organization } from '../models/Team.js';
 import { Onboarding, Project } from '../models/Work.js';
 import { forgetUser } from './accounts.js';
 import { deleteLogin, describeUsers, lockLogin } from './identity.js';
 import { longDate } from './meetings.js';
 import { notify } from './notify.js';
+import { accountName, accountsOf } from './orgs.js';
 import { proposalTitle } from './proposals.js';
 import { notifyStaff } from './push.js';
 
@@ -30,6 +31,17 @@ export interface Blocker { kind: 'invoice' | 'project' | 'proposal' | 'plan' | '
 
 /** Open work that has to be settled first. Pitches and draft invoices aren't named: the client doesn't know about them. */
 export async function blockers(id: string, now = new Date()): Promise<Blocker[]> {
+  // Every organization they own, not only the one that goes with their login. The others are named, so they know where to look.
+  const accounts = await accountsOf(id), all = await Promise.all(accounts.map((a) => blockersIn(a, now)));
+  const names = await Promise.all(accounts.map((a) => (a === id ? '' : accountName(a))));
+  const out = new Map<Blocker['kind'], Blocker>();
+  all.forEach((list, n) => { for (const b of list) {
+    const had = out.get(b.kind) ?? { kind: b.kind, count: 0, names: [] };
+    out.set(b.kind, { kind: b.kind, count: had.count + b.count, names: [...had.names, ...b.names.map((x) => (names[n] ? `${x} (${names[n]})` : x))].slice(0, 5) });
+  } });
+  return [...out.values()];
+}
+async function blockersIn(id: string, now: Date): Promise<Blocker[]> {
   const [invoices, projects, proposals, plans, meetings, members] = await Promise.all([
     Invoice.find({ clerkUserId: id, status: 'issued' }).select('number').lean(),
     Project.find({ clerkUserId: id, status: { $nin: ['launched', 'declined', 'pitch', 'cancelled'] } }).select('name').lean(),
@@ -87,7 +99,7 @@ async function lock(c: { id: string; clerkUserId: string; name: string }, now: D
   await Closure.updateOne({ _id: c.id, state: 'scheduled' }, { $set: { state: 'closed' } });
   const email = (await describeUsers([id]))[id]?.email;
   await lockLogin(id);
-  await Promise.all([Membership.deleteMany({ memberId: id }), Invitation.deleteMany({ ownerId: id })]);
+  await Promise.all([Membership.deleteMany({ memberId: id }), Invitation.deleteMany({ ownerId: { $in: await accountsOf(id) } }), Organization.updateMany({ 'departments.memberIds': id }, { $pull: { 'departments.$[].memberIds': id } })]);
   const open = await blockers(id, now);
   await record(id, 'account.close', 'Account closed');
   await notifyStaff({

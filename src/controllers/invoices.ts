@@ -91,13 +91,13 @@ export const postByIdIssue: RequestHandler = async (req, res, next) => {
       template: 'invoice',
       data: {
         invoice_number: inv.number, issue_date: day(inv.issuedAt), due_date: day(inv.dueDate), invoice_total: money(inv.total, inv.currency),
-        currency: inv.currency, balance: money(inv.total, inv.currency), invoice_url: portalLink(`/invoices/${inv.id}`),
+        currency: inv.currency, balance: money(inv.total, inv.currency), invoice_url: portalLink(`/invoices/${inv.id}`, inv.clerkUserId),
       },
       dedupeKey: `invoice-${inv.id}`,
     });
     await emailTeam({ ownerId: inv.clerkUserId, template: 'invoice', billing: true, alreadySent: [inv.clientEmail], dedupeKey: `invoice-${inv.id}`, data: {
       invoice_number: inv.number, issue_date: day(inv.issuedAt), due_date: day(inv.dueDate), invoice_total: money(inv.total, inv.currency),
-      currency: inv.currency, balance: money(inv.total, inv.currency), invoice_url: portalLink(`/invoices/${inv.id}`),
+      currency: inv.currency, balance: money(inv.total, inv.currency), invoice_url: portalLink(`/invoices/${inv.id}`, inv.clerkUserId),
     } });
     const issued = { title: `Invoice ${inv.number} issued`, url: `/portal/invoices/${inv.id}` };
     await pushNotification(inv.clerkUserId, issued);

@@ -3,8 +3,10 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { JOBS, startJobs } from './jobs/index.js';
 import { logger } from './lib/logger.js';
+import { prepareOrganizations } from './services/orgs.js';
 
 await mongoose.connect(env.MONGODB_URI);
+await prepareOrganizations();
 const stopJobs = env.JOBS_ENABLED ? startJobs(JOBS) : async () => {};
 const server = createApp().listen(env.PORT, () => logger.info({ msg: 'api listening', port: env.PORT }));
 

@@ -9,11 +9,18 @@ import type { QuoteDoc } from '../models/Quote.js';
  * lines are staff-priced, and the discount comes off the one-time total. Whole JMD throughout (invoices convert to cents).
  */
 export type CustomLine = { name: string; unitPrice: number; qty: number; billing: 'one-time' | 'monthly' };
+export type Upkeep = 'hectyk' | 'client';
+/** Who maintains the finished work, and what that means for our materials: Terms 12.7 in short. The portal says the same (Frontend dashboard/lib/upkeep.ts). */
+export const UPKEEP: Record<Upkeep, { who: string; words: string }> = {
+  hectyk: { who: 'Hectyk', words: 'Hectyk maintains the finished work. You can use our icons, components and other materials in it while we do. If you end our services, you have 60 days to remove or replace them.' },
+  client: { who: 'Your team', words: 'Your team maintains the finished work. Once everything is paid, it can keep using our icons, components and other materials in it permanently.' },
+};
 export interface VersionInput { tierId: string; items: { id: string; qty: number }[]; customLines: CustomLine[]; discount: number; growthModule?: string }
 export type Line = Omit<QuoteLine, 'kind'> & { kind: QuoteLine['kind'] | 'custom' };
 export interface Version {
   n: number; tierId: string; items: { id: string; qty: number }[]; customLines: CustomLine[]; lines: Line[]; discount: number;
   oneTimeTotal: number; monthlyTotal: number; catalogVersion: number; notes?: string | null; validUntil?: Date | null; createdBy?: string | null; sentAt?: Date | null; createdAt?: Date | null;
+  upkeep?: Upkeep | null;
   offer?: { holdId?: string | null; name?: string | null; until?: Date | null } | null;
 }
 /** A promo is shown by its name; anything else is a plain discount. */
@@ -47,7 +54,7 @@ export function versionsOf(q: QuoteDoc): Version[] {
   for (const i of q.included ?? []) if (i.id && catalog.addons.some((a) => a.id === i.id)) qty.set(i.id, (qty.get(i.id) ?? 0) + (i.qty ?? 0));
   return [{
     n: 1, tierId: q.tierId, items: [...qty].map(([id, n]) => ({ id, qty: n })), customLines: [], lines, discount: 0,
-    oneTimeTotal: q.oneTimeTotal, monthlyTotal: q.monthlyTotal, catalogVersion: q.catalogVersion, notes: null, validUntil: null,
+    oneTimeTotal: q.oneTimeTotal, monthlyTotal: q.monthlyTotal, catalogVersion: q.catalogVersion, upkeep: q.upkeep, notes: null, validUntil: null,
     sentAt: q.status === 'requested' ? null : ((q as unknown as { updatedAt?: Date }).updatedAt ?? null), createdAt: (q as unknown as { createdAt?: Date }).createdAt ?? null,
   }];
 }
@@ -68,6 +75,7 @@ export function mirror(q: QuoteDoc, v: Version) {
   q.oneTimeTotal = v.oneTimeTotal;
   q.monthlyTotal = v.monthlyTotal;
   q.catalogVersion = v.catalogVersion;
+  q.upkeep = v.upkeep ?? undefined;
 }
 
 export const jmd = (n: number) => `$${n.toLocaleString('en-US')}`;
@@ -114,6 +122,10 @@ export function renderProposalPdf(q: QuoteDoc, v: Version): Promise<Buffer> {
       doc.moveDown(1).font('Helvetica-Bold').fontSize(11).fillColor(ink).text('Still to scope', L);
       doc.font('Helvetica').fillColor(muted);
       for (const nq of q.needsQuote) doc.text(`• ${nq.name}: ${nq.reason}`, { width: W });
+    }
+    if (v.upkeep) {
+      doc.moveDown(1).font('Helvetica-Bold').fontSize(11).fillColor(ink).text('After launch', L);
+      doc.font('Helvetica').fillColor(ink).text(UPKEEP[v.upkeep].words, { width: W });
     }
     if (v.notes) {
       doc.moveDown(1).font('Helvetica-Bold').fontSize(11).fillColor(ink).text('Notes', L);

@@ -3,6 +3,7 @@ import { LOCAL_PREFIX } from '../lib/links.js';
 import { Client } from '../models/Admin.js';
 import { Preference } from '../models/Work.js';
 import { describeUsers, getUserEmail, type UserSummary } from './identity.js';
+import { personOf } from './orgs.js';
 
 export type ClientSummary = UserSummary & { local?: true; phone?: string; company?: string; notes?: string };
 
@@ -49,6 +50,7 @@ export async function contactEmail(clientId: string): Promise<string | null> {
 
 /** What to call a client in an email: their first name, or the business's whole name. Null when we don't know one. */
 export async function contactFirstName(clientId: string): Promise<string | null> {
-  const c = clientId.startsWith(LOCAL_PREFIX) ? (await describeLocalClients([clientId]))[clientId] : (await describeUsers([clientId]))[clientId];
+  const who = await personOf(clientId); // an organization's owner, not its name
+  const c = clientId.startsWith(LOCAL_PREFIX) ? (await describeLocalClients([clientId]))[clientId] : (await describeUsers([who]))[who];
   return greetingName(c?.name ?? '') || null;
 }

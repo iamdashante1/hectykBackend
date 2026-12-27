@@ -16,7 +16,7 @@ import { LEGAL } from '../services/legal.js';
 import { day, notify } from '../services/notify.js';
 import { pushNotification } from '../services/push.js';
 import { offerForProposal, quoteOwner, type Who } from '../services/offers.js';
-import { currentOf, discountLabel, ensureVersions, jmd, mirror, priceVersion, proposalTitle, renderProposalPdf, versionsOf, type Version } from '../services/proposals.js';
+import { currentOf, discountLabel, ensureVersions, jmd, mirror, priceVersion, proposalTitle, renderProposalPdf, UPKEEP, versionsOf, type Version } from '../services/proposals.js';
 import { acceptFormSchema, staffProposalSchema, versionSchema } from '../schemas/quotes.js';
 
 /**
@@ -45,11 +45,11 @@ export const postStaffProposal: RequestHandler = async (req, res, next) => {
     const promo = await promoFor(b, { account: b.clientId, email: b.contact.email });
     const discount = promo?.discount ?? b.discount;
     const p = priceVersion({ ...b, discount });
-    const v: Version = { n: 1, tierId: b.tierId, items: b.items, customLines: b.customLines, lines: p.lines, discount, offer: promo?.offer, oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion, notes: b.notes, validUntil: within(b.validUntil, promo?.offer), createdBy: req.principal!.clerkUserId };
+    const v: Version = { n: 1, tierId: b.tierId, items: b.items, customLines: b.customLines, lines: p.lines, discount, offer: promo?.offer, oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion, upkeep: b.upkeep, notes: b.notes, validUntil: within(b.validUntil, promo?.offer), createdBy: req.principal!.clerkUserId };
     const q = await Quote.create({
       number: formatRef('Q', await nextSeq('quote')), title: b.title, clientId: b.clientId,
       tierId: b.tierId, lines: p.lines, oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion,
-      estimateKind: 'fixed', growthModule: b.growthModule, carePlanId: b.carePlanId, included: p.included, needsQuote: p.needsQuote,
+      estimateKind: 'fixed', growthModule: b.growthModule, upkeep: b.upkeep, carePlanId: b.carePlanId, included: p.included, needsQuote: p.needsQuote,
       contact: b.contact, status: 'requested', versions: [v], currentVersion: 1,
     });
     await audit(req, 'quote.create', q.id, `${q.number} drafted for ${b.contact.name}`);
@@ -125,7 +125,7 @@ async function buildVersion(q: QuoteDoc, base: Version, b: z.infer<typeof versio
   const carried = base.validUntil && dayIsOver(base.validUntil) ? inThirtyDays() : base.validUntil;
   const v: Version = {
     n, tierId: input.tierId, items: input.items, customLines: input.customLines, lines: p.lines, discount: input.discount, offer: promo?.offer,
-    oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion,
+    oneTimeTotal: p.oneTimeTotal, monthlyTotal: p.monthlyTotal, catalogVersion: p.catalogVersion, upkeep: b.upkeep ?? base.upkeep,
     notes: b.notes === null ? undefined : (b.notes ?? base.notes ?? undefined),
     validUntil: within(b.validUntil === null ? undefined : (b.validUntil ?? carried), promo?.offer), createdBy: by,
   };
@@ -221,6 +221,7 @@ export const getProposalPage: RequestHandler = async (req, res, next) => {
       ...(v.discount ? [{ label: discountLabel(v), value: `-${jmd(v.discount)}` }] : []),
       { label: 'One-time total (JMD)', value: jmd(v.oneTimeTotal), strong: true },
       ...(v.monthlyTotal ? [{ label: 'Monthly (JMD)', value: `${jmd(v.monthlyTotal)} /mo`, strong: true }] : []),
+      ...(v.upkeep ? [{ label: 'Maintained by', value: UPKEEP[v.upkeep].who }] : []),
     ];
     const pdf = { href: `${req.baseUrl}${req.path.replace(/\/$/, '')}/pdf`, label: 'Download PDF' };
     const base = { title: proposalTitle(q), facts, secondaryLink: pdf };
@@ -232,7 +233,7 @@ export const getProposalPage: RequestHandler = async (req, res, next) => {
     sendPage(res, 200, {
       ...base,
       body: `Proposal ${q.number}, version ${v.n}, for ${q.contact?.name ?? 'you'}.${v.validUntil ? ` Valid until ${day(v.validUntil)}.` : ''}`,
-      note: v.notes ?? undefined,
+      note: [v.upkeep && UPKEEP[v.upkeep].words, v.notes].filter(Boolean).join('\n\n') || undefined,
       form: {
         action: req.originalUrl, label: 'Accept this proposal',
         fields: [

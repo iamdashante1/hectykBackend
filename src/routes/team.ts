@@ -2,6 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as c from '../controllers/team.js';
+import * as org from '../controllers/organization.js';
 import { getMyData } from '../controllers/legal.js';
 import { clientsOnly } from '../services/staffAccounts.js';
 import { getMyOffer } from '../controllers/offers.js';
@@ -42,6 +43,15 @@ teamRouter.patch('/members/:memberId', c.patchTeamMembersByMemberId);
 teamRouter.post('/transfer', c.postTeamTransfer);
 teamRouter.delete('/members/:memberId', c.deleteTeamMembersByMemberId);
 teamRouter.post('/leave', c.postTeamLeave);
+teamRouter.post('/organizations', org.postOrganizations); // start another one
+teamRouter.patch('/organization', org.patchOrganization); // the profile of the one that is open
+teamRouter.delete('/organization', org.deleteOrganization); // only an empty one
+teamRouter.post('/organization/logo/sign', whenOn('uploads'), org.postLogoSign);
+teamRouter.put('/organization/logo', org.putLogo);
+teamRouter.delete('/organization/logo', org.deleteLogo);
+teamRouter.post('/departments', org.postDepartment);
+teamRouter.patch('/departments/:id', org.patchDepartment);
+teamRouter.delete('/departments/:id', org.deleteDepartment);
 
 // ---- staff: who our clients are, and what is waiting for the team ----
 export const staffRouter = Router();

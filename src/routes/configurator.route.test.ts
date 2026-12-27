@@ -92,6 +92,16 @@ describe('care plans come from the catalogue and are recorded, not priced', () =
     expect((await Quote.findOne({ number: withPlan.body.data.number }))!.carePlanId).toBe('grow');
   });
 
+  it('stores who maintains it, and a care plan means us', async () => {
+    const Quote = (await import('../models/Quote.js')).Quote;
+    const kept = async (extra: object, key: string) => (await Quote.findOne({ number: (await send(extra, key)).body.data.number }))!.upkeep;
+    expect(await kept({ upkeep: 'client' }, 'cfg-keep-aaaa0001')).toBe('client');
+    expect(await kept({ upkeep: 'hectyk' }, 'cfg-keep-bbbb0002')).toBe('hectyk');
+    expect(await kept({ carePlanId: 'grow' }, 'cfg-keep-cccc0003')).toBe('hectyk');
+    expect(await kept({}, 'cfg-keep-dddd0004')).toBeUndefined();
+    expect((await send({ carePlanId: 'grow', upkeep: 'client' }, 'cfg-keep-eeee0005')).body.error.code).toBe('upkeep_mismatch');
+  });
+
   it('rejects a plan that is not in the catalogue', async () => {
     const r = await send({ carePlanId: 'platinum' }, 'cfg-care-cccc0003');
     expect(r.status).toBe(422);

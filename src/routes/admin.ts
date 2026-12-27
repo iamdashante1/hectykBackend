@@ -85,8 +85,14 @@ adminRouter.post('/offers/:id/end', requireRole('admin'), offers.endOffer);
 // Server flags (services/flags.ts): team members can see them, admins switch them.
 adminRouter.get('/flags', flags.getFlags);
 adminRouter.patch('/flags/:key', requireRole('admin'), flags.patchFlag);
-// Changes to the Terms and Privacy Policy (services/legal.ts): admins only.
+// Changes to the Terms and Privacy Policy (services/legal.ts): admins only, except agreeing yourself.
+adminRouter.get('/legal/mine', legal.getMine); // everyone on the team, for themselves
+adminRouter.post('/legal/mine/agree', legal.postMine);
+adminRouter.post('/legal/mine/sign-out', legal.postSignedOut);
 adminRouter.get('/legal', requireRole('admin'), legal.getStaffLegal);
+adminRouter.get('/legal/people', requireRole('admin'), legal.getStaffLegalPeople);
+adminRouter.post('/legal/people/:id/record', requireRole('admin'), legal.postRecord);
+adminRouter.get('/legal/texts/:version', requireRole('admin'), legal.getStaffLegalText);
 adminRouter.post('/legal/:version/approve', requireRole('admin'), legal.postApprove);
 // Who has studio access (admin or team). Admins only: team members can't grant themselves more.
 adminRouter.get('/admins', requireRole('admin'), staff.getStaff);

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getLegal, postAgree } from '../controllers/legal.js';
+import { getLegal, postAgree, postSignedOut } from '../controllers/legal.js';
 import { requireAuth } from '../middleware/auth.js';
 import { clientsOnly } from '../services/staffAccounts.js';
 
@@ -8,3 +8,4 @@ export const legalRouter = Router();
 legalRouter.use(requireAuth);
 legalRouter.get('/', getLegal);
 legalRouter.post('/agree', clientsOnly, postAgree);
+legalRouter.post('/sign-out', clientsOnly, postSignedOut);

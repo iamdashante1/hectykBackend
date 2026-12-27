@@ -2,7 +2,7 @@ import type { Request } from 'express';
 import { limitedProjects, ownerOf } from '../lib/access.js';
 import { day } from '../lib/dates.js';
 import { canSeeInvoices } from '../middleware/auth.js';
-import { Agreement } from '../models/Agreement.js';
+import { Agreement, LegalSignOut } from '../models/Agreement.js';
 import { Approval } from '../models/Approval.js';
 import { Meeting, Notification, SupportRequest } from '../models/Desk.js';
 import { FileAsset } from '../models/FileAsset.js';
@@ -10,9 +10,11 @@ import { Handover } from '../models/Handover.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Invoice, Payment } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
-import { Membership } from '../models/Team.js';
+import { Membership, Organization } from '../models/Team.js';
+import { personOf } from './orgs.js';
 import { Testimonial } from '../models/Testimonial.js';
 import { DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
+import { UPKEEP } from './proposals.js';
 import { describeUsers } from './identity.js';
 import { newsletterChoice } from './newsletter.js';
 import { money } from './notify.js';
@@ -31,14 +33,14 @@ const words = (k: string) => { const s = k.replace(/[_-]/g, ' ').replace(/([a-z]
 const jmd = (n: number) => money(n * 100, 'JMD');
 
 export async function collect(req: Request): Promise<Section[]> {
-  const me = req.principal!.clerkUserId, account = ownerOf(req), owner = me === account, billing = canSeeInvoices(req.principal);
+  const me = req.principal!.clerkUserId, account = ownerOf(req), owner = req.principal!.orgRole !== 'member', billing = canSeeInvoices(req.principal);
   const only = limitedProjects(req);
   const newest = { createdAt: -1 } as const;
 
   const projects = await Project.find({ clerkUserId: account, status: { $ne: 'pitch' }, purgeStartedAt: null, ...(only ? { _id: { $in: only } } : {}) }).sort(newest).lean();
   const ids = projects.map((p) => String(p._id));
   const nameOf = (id: unknown) => projects.find((p) => String(p._id) === String(id))?.name;
-  const [people, onboarding, delivery, approvals, handovers, quotes, invoices, meetings, support, files, review, members, enquiries, prefs, newsletter, agreements, notes] = await Promise.all([
+  const [people, onboarding, delivery, approvals, handovers, quotes, invoices, meetings, support, files, review, members, org, enquiries, prefs, newsletter, agreements, signOuts, notes] = await Promise.all([
     describeUsers([me]),
     Onboarding.findOne({ clerkUserId: account }).lean(),
     DeliveryItem.find({ clerkUserId: account, ...(only ? { projectId: { $in: only } } : {}) }).sort(newest).lean(),
@@ -52,14 +54,16 @@ export async function collect(req: Request): Promise<Section[]> {
     FileAsset.find({ clerkUserId: account, ...(only ? { $or: [{ projectId: { $in: only } }, { uploadedBy: me }] } : {}) }).sort(newest).lean(),
     Testimonial.findOne({ clerkUserId: account }).lean(),
     Membership.find({ ownerId: account }).lean(),
+    Organization.findOne({ accountId: account }).lean(),
     Inquiry.find({ clerkUserId: me }).sort(newest).lean(),
     Preference.findOne({ clerkUserId: me }).lean(),
     newsletterChoice(me),
     Agreement.find({ clerkUserId: me }).sort({ at: -1 }).lean(),
+    LegalSignOut.find({ clerkUserId: me }).sort({ lastAt: -1 }).lean(),
     Notification.find({ clerkUserId: me }).sort(newest).limit(500).lean(),
   ]);
   const payments = invoices.length ? await Payment.find({ invoiceId: { $in: invoices.map((i) => i._id) } }).lean() : [];
-  const team = await describeUsers([account, ...members.map((m) => m.memberId)]);
+  const head = await personOf(account), team = await describeUsers([head, ...members.map((m) => m.memberId)]);
   const profile = people[me];
   const answers = (m: unknown): Row[] => Object.entries((m ?? {}) as Record<string, string>).filter(([, v]) => v).map(([k, v]) => [words(k), v]);
 
@@ -70,8 +74,9 @@ export async function collect(req: Request): Promise<Section[]> {
       ['Project', p.name], ['Status', words(p.status)], ['Added', p.createdAt], ['Milestones', p.milestones.map((m) => `${m.title}${m.done ? ' (done)' : ''}`)],
       ...(p.ask ? ([['You asked to', p.ask.kind], ['Your reason', p.ask.reason], ['Asked on', p.ask.at]] as Row[]) : []),
       ...(p.cancelledAt ? ([['Cancelled', p.cancelledAt], ['Reason', p.cancelReason]] as Row[]) : []),
+      ['Maintained by', p.upkeep && UPKEEP[p.upkeep].who],
       ['Website', handovers.find((h) => h.projectId === String(p._id))?.liveUrl],
-      ...(p.brief ? ([['What you asked for', p.brief.goal], ['Needs', p.brief.needs], ['Current website', p.brief.site], ['Budget', p.brief.budget], ['Timeline', p.brief.timeline], ['Deadline', p.brief.deadline], ['References', p.brief.refs]] as Row[]) : []),
+      ...(p.brief ? ([['What you asked for', p.brief.goal], ['Needs', p.brief.needs], ['Current website', p.brief.site], ['Budget', p.brief.budget], ['Timeline', p.brief.timeline], ['Deadline', p.brief.deadline], ['References', p.brief.refs], ['Maintained afterwards by', p.brief.upkeep]] as Row[]) : []),
     ]) },
     { title: 'Add-ons', items: delivery.map((d) => [['Item', d.name], ['Quantity', d.qty], ['Status', words(d.status)], ['Note', d.note], ['Project', nameOf(d.projectId)]]) },
     { title: 'Designs and websites you were asked to approve', items: approvals.map((a) => [['Title', a.title], ['Project', nameOf(a.projectId)], ['Asked', a.createdAt], ['Answer', words(a.status)], ['By', a.answer?.name], ['On', a.answer?.at], ['Note', a.answer?.note]]) },
@@ -95,13 +100,15 @@ export async function collect(req: Request): Promise<Section[]> {
     { title: 'Support', items: support.map((s) => [['Request', `${s.ref}: ${s.subject}`], ['Status', words(s.status)], ['Sent', s.createdAt], ['Message', s.message], ['Replies', s.replies.map((r) => `${r.from === 'team' ? 'Hectyk' : r.name || 'You'}, ${day(r.at)}: ${r.message}`)]]) },
     { title: 'Files', note: 'Download the files themselves from Files in your portal.', items: files.map((f) => [['File', f.name], ['Size', `${Math.max(1, Math.round(f.bytes / 1024))} KB`], ['Added', f.createdAt], ['Project', nameOf(f.projectId)]]) },
     { title: 'Your review', items: review ? [[['Stars', review.rating], ['Review', review.quote], ['Shown as', [review.name, review.role, review.company].filter(Boolean).join(', ')], ['Status', words(review.status)]]] : [] },
-    { title: 'Team', items: members.length ? [[['Account owner', [team[account]?.name, team[account]?.email].filter(Boolean).join(', ')], ['Members', members.map((m) => [team[m.memberId]?.name, m.email].filter(Boolean).join(', '))]]] : [] },
+    { title: 'Organization', note: 'The one that is open in the portal. Open another there to download its records.', items: org ? [[['Name', org.name], ['Industry', org.industry], ['Website', org.website], ['Address', org.address], ...(billing ? ([['Billing contact', [org.billingName, org.billingEmail].filter(Boolean).join(', ')]] as Row[]) : []), ['Departments', org.departments.filter((d) => owner || d.memberIds.includes(me)).map((d) => d.name)]]] : [] },
+    { title: 'People in it', items: members.length ? [[['Owner', [team[head]?.name, team[head]?.email].filter(Boolean).join(', ')], ['Members', members.map((m) => [team[m.memberId]?.name, m.email].filter(Boolean).join(', '))]]] : [] },
     ...(owner ? [{ title: 'Messages from the contact form', items: enquiries.map((e): Row[] => [['Sent', e.createdAt], ['Name', e.name], ['Email', e.email], ['Message', e.message]]) }] : []),
     { title: 'Your settings', items: [[
       ['Guide', prefs?.mascot && words(prefs.mascot)], ['Theme', prefs?.theme && words(prefs.theme)], ['Motion', prefs?.motion && words(prefs.motion)], ['Text size', prefs?.text && `${prefs.text}%`],
       ['Emails about project updates', prefs?.emails?.updates], ['Emails about meetings', prefs?.emails?.meetings], ['Emails about invoices', prefs?.emails?.invoices], ['Newsletter', newsletter],
     ]] },
-    { title: 'Your agreement to our Terms and Privacy Policy', items: agreements.map((a) => [['Version', a.version], ['Agreed', a.at], ['Where', a.how === 'sign-up' ? 'When signing up' : 'In the portal'], ['IP address', a.ip], ['Browser', a.userAgent]]) },
+    { title: 'Your agreement to our Terms and Privacy Policy', items: agreements.map((a) => [['Version', a.version], ['Agreed', a.at], ['Where', a.how === 'recorded' ? `You told us ${{ paper: 'on paper', email: 'by email', 'in-person': 'in person', phone: 'by phone' }[a.method ?? 'email']}, and Hectyk recorded it` : a.how === 'sign-up' ? 'When signing up' : 'In the portal'], ['IP address', a.ip], ['Browser', a.userAgent]]) },
+    ...(signOuts.length ? [{ title: 'When you signed out instead of agreeing', items: signOuts.map((s): Row[] => [['Version', s.version], ['Last time', s.lastAt], ['Times', s.times]]) }] : []),
     { title: 'Notifications', items: notes.map((n) => [['Date', n.createdAt], ['Title', n.title], ['Message', n.body]]) },
   ];
 }

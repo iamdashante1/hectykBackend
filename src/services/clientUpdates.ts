@@ -27,7 +27,7 @@ export async function projectStatusChanged(p: ProjectLike, before: string, after
   await pushNotification(p.clerkUserId, note, 'updates');
   await pushToTeam(p.clerkUserId, note, 'updates', { projectId: p.id });
   const to = await contactEmail(p.clerkUserId);
-  const projectUrl = portalLink(`/projects/${p.id}`);
+  const projectUrl = portalLink(`/projects/${p.id}`, p.clerkUserId);
   const nextMilestone = p.milestones.find((m) => !m.done)?.title ?? '';
 
   if (started) { // the same email and key as a project we add ourselves (controllers/projects.ts), so it goes out once per project
@@ -42,7 +42,7 @@ export async function projectStatusChanged(p: ProjectLike, before: string, after
     const [h, onb] = await Promise.all([Handover.findOne({ projectId: p.id }).lean(), Onboarding.findOne({ clerkUserId: p.clerkUserId }).lean()]);
     const org = (onb?.answers as Record<string, string> | undefined)?.org?.trim();
     if (h?.liveUrl && org) {
-      const data = { organization_name: org, live_url: h.liveUrl, launch_date: day(h.launchedAt ?? new Date()), handover_url: portalLink('/handover') };
+      const data = { organization_name: org, live_url: h.liveUrl, launch_date: day(h.launchedAt ?? new Date()), handover_url: portalLink('/handover', p.clerkUserId) };
       if (to) await notify({ to, recipientId: p.clerkUserId, template: 'launched', dedupeKey: `launched-${p.id}`, data });
       await emailTeam({ ownerId: p.clerkUserId, template: 'launched', dedupeKey: `launched-${p.id}`, data, projectId: p.id, alreadySent: [to] });
       return;
@@ -66,7 +66,7 @@ export async function milestonesCompleted(p: ProjectLike, before: { title: strin
     await pushNotification(p.clerkUserId, note, 'updates');
     await pushToTeam(p.clerkUserId, note, 'updates', { projectId: p.id });
     const key = `milestone-${p.id}-${m.title.toLowerCase()}`;
-    const data = { project_name: p.name, milestone_name: m.title, event_date: day(new Date()), next_milestone: next, project_url: portalLink(`/projects/${p.id}`) };
+    const data = { project_name: p.name, milestone_name: m.title, event_date: day(new Date()), next_milestone: next, project_url: portalLink(`/projects/${p.id}`, p.clerkUserId) };
     if (to) await notify({ to, recipientId: p.clerkUserId, template: 'milestone', dedupeKey: key, data });
     await emailTeam({ ownerId: p.clerkUserId, template: 'milestone', dedupeKey: key, data, projectId: p.id, alreadySent: [to] });
   }
@@ -80,7 +80,7 @@ export async function deliveryChanged(d: { id: string; name: string; clerkUserId
   const to = await contactEmail(d.clerkUserId);
   const key = `action-${d.id}-${after}-${Date.now()}`;
   const project = d.projectId ? await Project.findById(d.projectId).select('name').lean().catch(() => null) : null;
-  const data = { project_name: project?.name ?? d.name, item_name: d.name, action_label: NEEDS_CLIENT[after]!, action_note: d.note ?? '', project_url: portalLink(d.projectId ? `/projects/${String(d.projectId)}` : '/projects') };
+  const data = { project_name: project?.name ?? d.name, item_name: d.name, action_label: NEEDS_CLIENT[after]!, action_note: d.note ?? '', project_url: portalLink(d.projectId ? `/projects/${String(d.projectId)}` : '/projects', d.clerkUserId) };
   if (to) await notify({ to, recipientId: d.clerkUserId, template: 'action', dedupeKey: key, data });
   await emailTeam({ ownerId: d.clerkUserId, template: 'action', dedupeKey: key, data, projectId: d.projectId, strict: true, alreadySent: [to] });
 }
@@ -91,7 +91,7 @@ export async function handoverPublished(project: { id: string; name: string; cle
   await pushNotification(project.clerkUserId, note, 'updates');
   await pushToTeam(project.clerkUserId, note, 'updates', { projectId: project.id });
   const to = await contactEmail(project.clerkUserId);
-  const data = { project_name: project.name, handover_url: portalLink('/handover'), live_url: liveUrl };
+  const data = { project_name: project.name, handover_url: portalLink('/handover', project.clerkUserId), live_url: liveUrl };
   if (to) await notify({ to, recipientId: project.clerkUserId, template: 'handover', dedupeKey: `handover-${project.id}`, data });
   await emailTeam({ ownerId: project.clerkUserId, template: 'handover', dedupeKey: `handover-${project.id}`, data, projectId: project.id, alreadySent: [to] });
 }

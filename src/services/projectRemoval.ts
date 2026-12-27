@@ -45,6 +45,12 @@ export function mustBeOpen<T>(found: T): NonNullable<T> {
   if (p.removedAt) throw new HttpError(409, 'removed', 'This project was removed. Restore it first.');
   return found as NonNullable<T>;
 }
+/** The same, for work on it: a cancelled project keeps its record as it ended. Handover, files and tasks stay open, to settle it. */
+export function mustBeRunning<T>(found: T): NonNullable<T> {
+  const p = mustBeOpen(found);
+  if ((p as { status?: string }).status === 'cancelled') throw new HttpError(409, 'cancelled', 'This project is cancelled. Reopen it first.');
+  return p;
+}
 /** An account's (or everyone's) removed projects, to leave what hangs off them out of lists. */
 export const removedIds = async (clerkUserId?: string) =>
   (await Project.find({ removedAt: { $ne: null }, ...(clerkUserId ? { clerkUserId } : {}) }).select('_id').lean()).map((p) => String(p._id));

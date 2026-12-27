@@ -11,7 +11,7 @@ vi.mock('@clerk/express', () => ({
 let closure: { state: string; closesAt: Date } | null = null;
 vi.mock('../models/Closure.js', () => ({ Closure: { findOne: () => ({ select: () => ({ lean: async () => closure }) }) } }));
 vi.mock('../models/Ban.js', () => ({ Ban: { find: () => ({ select: () => ({ lean: async () => [] }) }) } }));
-vi.mock('../models/Team.js', () => ({ Membership: { findOne: () => ({ lean: async () => null, select: () => ({ lean: async () => null }) }) } }));
+vi.mock('../services/orgs.js', async (orig) => ({ ...(await orig<object>()), openOrganization: async (id: string) => ({ account: id }), personOf: async (id: string) => id }));
 
 let auth: typeof import('./auth.js');
 beforeAll(async () => {
@@ -22,7 +22,7 @@ beforeAll(async () => {
 afterEach(() => { getUser.mockReset(); session.sessionClaims = null; session.userId = 'user_a'; closure = null; });
 
 async function principal(baseUrl = '/api/projects') {
-  const req: any = { baseUrl };
+  const req: any = { baseUrl, path: '/', method: 'GET', header: () => undefined };
   let err: unknown;
   await auth.requireAuth(req, {} as never, (e?: unknown) => { err = e; });
   return { p: req.principal, err };

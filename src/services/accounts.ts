@@ -1,7 +1,9 @@
 import { AuditEvent, Client, DeviceToken } from '../models/Admin.js';
 import { Agreement } from '../models/Agreement.js';
 import { Notification } from '../models/Desk.js';
-import { Invitation, Membership } from '../models/Team.js';
+import { Invitation, Membership, Organization, TeamEvent } from '../models/Team.js';
+import { isOrgId } from '../lib/links.js';
+import { accountsOf, newOrgId, ownInUse } from './orgs.js';
 import { Closure } from '../models/Closure.js';
 import { OfferHold } from '../models/Offer.js';
 import { Testimonial } from '../models/Testimonial.js';
@@ -18,22 +20,25 @@ const CONTACT_ANSWERS = ['contact', 'email', 'cc', 'meetPlace'];
  * files, meetings and support history stay for the studio's accounts and legal obligations. Idempotent.
  */
 export async function forgetUser(clerkUserId: string) {
+  const accounts = await accountsOf(clerkUserId), mine = { $in: accounts }; // their own, and any organization they started
   const [asMember, asOwner, invites, prefs, notes, devices, letters] = await Promise.all([
     Membership.deleteMany({ memberId: clerkUserId }),
-    Membership.deleteMany({ ownerId: clerkUserId }), // their team members go back to their own accounts
-    Invitation.deleteMany({ ownerId: clerkUserId }),
+    Membership.deleteMany({ ownerId: mine }), // the people in them go back to their own accounts
+    Invitation.deleteMany({ ownerId: mine }),
     Preference.deleteMany({ clerkUserId }),
     Notification.deleteMany({ clerkUserId }),
     DeviceToken.deleteMany({ clerkUserId }),
     Subscriber.deleteMany({ clerkUserId }),
   ]);
   await Promise.all([
-    Onboarding.updateOne({ clerkUserId }, { $unset: Object.fromEntries(CONTACT_ANSWERS.flatMap((k) => [[`answers.${k}`, 1], [`details.${k}`, 1]])) }),
-    Client.updateMany({ linkedTo: clerkUserId }, { $unset: { email: 1, phone: 1 } }),
-    OfferHold.deleteMany({ clerkUserId, usedAt: { $exists: false } }),
-    OfferHold.updateMany({ clerkUserId }, { $unset: { email: 1 } }),
-    Testimonial.deleteMany({ clerkUserId }),
-    Agreement.updateMany({ clerkUserId }, { $unset: { ip: 1, userAgent: 1 } }), // which version, and when, stays as the record
+    Onboarding.updateMany({ clerkUserId: mine }, { $unset: Object.fromEntries(CONTACT_ANSWERS.flatMap((k) => [[`answers.${k}`, 1], [`details.${k}`, 1]])) }),
+    Client.updateMany({ linkedTo: mine }, { $unset: { email: 1, phone: 1 } }),
+    OfferHold.deleteMany({ clerkUserId: mine, usedAt: { $exists: false } }),
+    OfferHold.updateMany({ clerkUserId: mine }, { $unset: { email: 1 } }),
+    Testimonial.deleteMany({ clerkUserId: mine }),
+    Organization.updateMany({ accountId: mine }, { $unset: { billingName: 1, billingEmail: 1, address: 1 }, $set: { departments: [] } }), // the name stays with the business records
+    Organization.updateMany({ 'departments.memberIds': clerkUserId }, { $pull: { 'departments.$[].memberIds': clerkUserId } }),
+    Agreement.updateMany({ clerkUserId }, { $unset: { ip: 1, userAgent: 1, note: 1 } }), // which version, and when, stays as the record
     // They had asked to delete it as well: nothing is left to lock or clear.
     Closure.updateOne({ clerkUserId, state: { $ne: 'cleared' } }, { $set: { state: 'cleared', clearedAt: new Date() } }),
   ]);
@@ -43,13 +48,15 @@ export async function forgetUser(clerkUserId: string) {
 }
 
 /**
- * Hands a client account to one of its members. Everything the account owns is keyed by the owner's Clerk id, so the
- * business records move to the new owner's id; per-person things (preferences, notifications, phone tokens, audit
- * history) stay with each person. The old owner stays on the team as a member with invoice access.
+ * Hands an organization to one of its members, and returns the id it is filed under from now on. One with its own id only gets
+ * a new owner. One filed under its owner's login moves to the new owner's, or to an id of its own when they already have work
+ * there; per-person things (preferences, notifications, phone tokens, audit history) stay with each person. The old owner stays
+ * as a member with invoice access.
  * Runs in a transaction where the database supports one (Atlas does); otherwise the steps run in order and the whole
  * move can be re-run safely, because every step only changes rows still carrying the old id.
  */
-export async function transferAccount(from: string, to: string, fromEmail: string) {
+export async function transferAccount(from: string, newOwner: string, oldOwner: string, oldEmail: string, name: string): Promise<string> {
+  const to = isOrgId(from) ? from : (await ownInUse(newOwner)) ? newOrgId() : newOwner;
   const { Project, DeliveryItem, Onboarding, Handover } = { ...(await import('../models/Work.js')), ...(await import('../models/Handover.js')) };
   const { Invoice } = await import('../models/Invoice.js');
   const { FileAsset } = await import('../models/FileAsset.js');
@@ -64,6 +71,21 @@ export async function transferAccount(from: string, to: string, fromEmail: strin
   const mongoose = (await import('mongoose')).default;
 
   const steps = async (session?: import('mongoose').ClientSession) => {
+    const o = session ? { session } : {};
+    if (from !== to) await moveWork(session);
+    // Its people: the new owner stops being a member, everyone else follows, the old owner becomes one.
+    await Membership.deleteOne({ memberId: newOwner, ownerId: from }, o);
+    await Membership.updateMany({ ownerId: from }, { $set: { ownerId: to } }, o);
+    await Invitation.updateMany({ ownerId: from }, { $set: { ownerId: to } }, o);
+    await Invitation.deleteMany({ ownerId: to, email: oldEmail.toLowerCase() }, o);
+    await Membership.updateOne({ memberId: oldOwner, ownerId: to }, { $set: { email: oldEmail.toLowerCase(), role: 'member', canBill: true, allProjects: true } }, { ...o, upsert: true });
+    // The record always exists afterwards, with a name of its own: it can no longer be named after its owner.
+    const org = await Organization.findOne({ accountId: from }).session(session ?? null) ?? new Organization({ accountId: from });
+    org.set({ accountId: to, ownerPerson: newOwner, name: org.name || name });
+    for (const d of org.departments) d.memberIds = d.memberIds.filter((id) => id !== newOwner);
+    await org.save(o);
+  };
+  const moveWork = async (session?: import('mongoose').ClientSession) => {
     const o = session ? { session } : {};
     const owned = [Project, DeliveryItem, Handover, Invoice, FileAsset, Meeting, SupportRequest, Quote, Inquiry, Approval] as unknown as import('mongoose').Model<unknown>[];
     for (const M of owned) await M.updateMany({ clerkUserId: from }, { $set: { clerkUserId: to } }, o);
@@ -80,18 +102,15 @@ export async function transferAccount(from: string, to: string, fromEmail: strin
     await moveHolds(from, to, session);
     for (const M of [Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<unknown>[]) await M.updateMany({ clientId: from }, { $set: { clientId: to } }, o);
     await Client.updateMany({ linkedTo: from }, { $set: { linkedTo: to } }, o);
-    // The team: the new owner stops being a member, everyone else follows the account, the old owner becomes a member.
-    await Membership.deleteOne({ memberId: to }, o);
-    await Membership.updateMany({ ownerId: from }, { $set: { ownerId: to } }, o);
-    await Invitation.updateMany({ ownerId: from }, { $set: { ownerId: to } }, o);
-    await Invitation.deleteMany({ ownerId: to, email: fromEmail.toLowerCase() }, o);
-    await Membership.updateOne({ memberId: from }, { $set: { ownerId: to, email: fromEmail.toLowerCase(), canBill: true } }, { ...o, upsert: true });
+    await TeamEvent.updateMany({ ownerId: from }, { $set: { ownerId: to } }, o); // the history moves with it
+    await Notification.updateMany({ accountId: from }, { $set: { accountId: to } }, o);
   };
 
   // Transactions need a replica set or sharded cluster (Atlas is one). Standalone MongoDB (local development, tests)
   // runs the same re-runnable steps without one.
   const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
-  if (!hello.setName && hello.msg !== 'isdbgrid') return steps();
+  if (!hello.setName && hello.msg !== 'isdbgrid') { await steps(); return to; }
   const session = await mongoose.startSession();
   try { await session.withTransaction(() => steps(session)); } finally { await session.endSession(); }
+  return to;
 }

@@ -30,6 +30,7 @@ export const SupportRequest = model('SupportRequest', supportSchema);
 const notificationSchema = new Schema(
   {
     clerkUserId: { type: String, required: true },
+    accountId: String, // the organization it is about, so opening it opens the right one
     title: { type: String, required: true, maxlength: 200 },
     body: { type: String, maxlength: 500 },
     url: { type: String, maxlength: 300 }, // an in-app path such as /portal/invoices/<id>

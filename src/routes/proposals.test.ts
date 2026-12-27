@@ -274,3 +274,38 @@ describe('converting safely', () => {
     expect((await convert(id)).status).toBe(409);
   });
 });
+
+describe('who maintains the finished work', () => {
+  const page = async (id: string) => { const url = pathOf((await send(id)).body.data.viewUrl); return { url, html: (await request(app).get(url)).text }; };
+  it('is on the page they accept, stays with later versions, and reaches the project', async () => {
+    const id = (await create({ upkeep: 'hectyk' })).body.data._id;
+    expect((await page(id)).html).toContain('60 days to remove or replace');
+    // Left out of an edit, it is kept; changed, only the new version changes.
+    expect((await request(app).post(`/api/quotes/${id}/versions`).set(staff).send({ notes: 'x' })).body.data.versions[1].upkeep).toBe('hectyk');
+    const q = (await request(app).patch(`/api/quotes/${id}/versions/2`).set(staff).send({ upkeep: 'client' })).body.data;
+    expect([q.upkeep, q.versions[0].upkeep, q.versions[1].upkeep]).toEqual(['client', 'hectyk', 'client']);
+    const { url, html } = await page(id);
+    expect(html).toContain('permanently'); expect(html).not.toContain('60 days');
+    expect((await request(app).get(`${url}/pdf`)).status).toBe(200);
+    const { clientQuote } = await import('../services/agreements.js');
+    expect(clientQuote((await Quote.findById(id))!, true).version!.upkeep).toBe('client'); // what the portal shows
+    await accept(url);
+    // They had asked for a care plan before agreeing to look after it themselves: no plan is set up.
+    await Quote.updateOne({ _id: id }, { $set: { carePlanId: 'grow' } });
+    const r = await request(app).post(`/api/quotes/${id}/convert`).set(staff).send({ projectName: 'Site' });
+    expect(r.status).toBe(201); expect(r.body.data.retainerId).toBeNull();
+    const { Project } = await import('../models/Work.js');
+    expect((await Project.findById(r.body.data.projectId))!.upkeep).toBe('client');
+  });
+  it('says nothing on a proposal that never settled it, and refuses anything else', async () => {
+    const id = (await create()).body.data._id;
+    expect((await page(id)).html).not.toContain('Maintained by');
+    expect((await create({ upkeep: 'nobody' })).status).toBeGreaterThanOrEqual(400);
+  });
+  it('gives the same number of days as the Terms', async () => {
+    const { UPKEEP } = await import('../services/proposals.js');
+    const texts = (await import('../catalog/legalTexts.json', { with: { type: 'json' } })).default as Record<string, unknown>;
+    const days = /you have (\d+) days/.exec(UPKEEP.hectyk.words)![1];
+    expect(JSON.stringify(texts[legalJson.version])).toContain(`you have ${days} days from the date they end to remove or replace the Hectyk Materials`);
+  });
+});

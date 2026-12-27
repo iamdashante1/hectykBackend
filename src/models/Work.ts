@@ -15,6 +15,7 @@ const projectSchema = new Schema(
     clerkUserId: { type: String, required: true, index: true }, // the client who owns it
     name: { type: String, required: true, trim: true, maxlength: 200 },
     tierId: { type: String },
+    upkeep: { type: String, enum: ['hectyk', 'client'] }, // who maintains the finished work, as in the proposal they accepted
     code: { type: String, unique: true, sparse: true }, // project ID for a client without an account (services/projectClaims.ts); staff only
     quoteId: { type: Schema.Types.ObjectId, ref: 'Quote' },
     // requested: a client's own brief from New project, waiting for the team to accept (→ onboarding) or decline.
@@ -47,7 +48,7 @@ const projectSchema = new Schema(
     // The client's brief, when they asked for the project themselves (POST /api/projects/requests).
     brief: {
       type: new Schema({
-        type: String, goal: String, needs: [String], site: String, budget: String, timeline: String, deadline: String, refs: String, files: [String],
+        type: String, goal: String, needs: [String], site: String, budget: String, timeline: String, deadline: String, refs: String, files: [String], upkeep: String,
       }, { _id: false }),
       default: undefined,
     },

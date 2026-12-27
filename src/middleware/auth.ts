@@ -4,19 +4,25 @@ import { env } from '../config/env.js';
 import { forbidden, HttpError, unauthorized } from '../lib/errors.js';
 import { Ban } from '../models/Ban.js';
 import { Closure } from '../models/Closure.js';
-import { Membership } from '../models/Team.js';
+import { departmentsOf, isReadOnly, openOrganization, personOf, projectsFor, seesInvoices, type Opened } from '../services/orgs.js';
 
 export type Role = 'client' | 'team' | 'admin';
 
 export interface Principal {
   clerkUserId: string;
   role: Role;
-  /** Set for a team member: the account owner whose data they share. */
+  /** The organization that is open, when it isn't the person's own account: one they joined, or another they started. */
   ownerId?: string;
   orgRole?: 'owner' | 'member';
-  /** A member the owner has given invoice access. */
+  /** A member's role. Absent for an owner. */
+  memberRole?: string;
+  /** Billing and View only: may look, not change anything. */
+  readOnly?: boolean;
+  /** They asked for an organization they aren't in, so /api/me answered for another one. */
+  wrongOrg?: boolean;
+  /** A member who may see invoices: the billing role, or given access by the owner. */
   canBill?: boolean;
-  /** A member the owner made a team admin: may invite and remove plain members. Never more than that. */
+  /** A member the owner made an admin: may invite and remove people, and edit the profile and departments. */
   teamAdmin?: boolean;
   /** Set only for a member limited to some projects: the projects they may see. Absent means every project. */
   projectIds?: string[];
@@ -91,14 +97,32 @@ async function closing(p: Principal): Promise<{ closed: boolean; closesAt: Date 
  */
 async function banned(p: Principal): Promise<Principal['ban'] | null> {
   if (p.role !== 'client') return null;
-  const found = await Ban.find({ clerkUserId: { $in: [p.clerkUserId, ...(p.ownerId ? [p.ownerId] : [])] } }).select('clerkUserId reason createdAt').lean();
+  const account = p.ownerId, owner = account ? await personOf(account) : p.clerkUserId;
+  const found = await Ban.find({ clerkUserId: { $in: [p.clerkUserId, ...(account ? [account, owner] : [])] } }).select('clerkUserId reason createdAt').lean();
   const b = found.find((x) => x.clerkUserId === p.clerkUserId) ?? found[0];
-  return b ? { whole: !p.ownerId || b.clerkUserId === p.ownerId, reason: b.clerkUserId === p.clerkUserId ? b.reason : '', since: b.createdAt } : null;
+  return b ? { whole: p.orgRole !== 'member' || b.clerkUserId !== p.clerkUserId, reason: p.orgRole !== 'member' || b.clerkUserId === p.clerkUserId ? b.reason : '', since: b.createdAt } : null;
 }
 /** All a banned person can do: hear that they are, and (the owner) read what they owe. Anything not named here is refused. */
 const openWhenBanned = (req: Parameters<RequestHandler>[0], p: Principal) =>
-  req.method === 'GET' && ((req.baseUrl === '/api/me' && req.path === '/') || (req.baseUrl === '/api/invoices' && req.path !== '/plans' && !p.ownerId));
+  req.method === 'GET' && ((req.baseUrl === '/api/me' && req.path === '/') || (req.baseUrl === '/api/invoices' && req.path !== '/plans' && p.orgRole !== 'member'));
 const suspended = () => new HttpError(403, 'account_banned', 'This account is suspended');
+
+/** Puts the open organization on the principal: whose records, and what this person may do with them. */
+async function openAs(p: Principal, { account, member: m }: Opened) {
+  if (account !== p.clerkUserId) p.ownerId = account;
+  p.orgRole = m ? 'member' : 'owner';
+  if (!m) return;
+  p.memberRole = m.role ?? 'member'; p.canBill = seesInvoices(m); p.teamAdmin = m.role === 'admin'; p.readOnly = isReadOnly(m.role);
+  const only = projectsFor(m, m.role !== 'admin' && m.allProjects === false ? await departmentsOf(account) : []);
+  if (only) p.projectIds = only;
+}
+/** The organization the portal says is open. Only ever a request: openOrganization checks it. */
+const askedOrg = (req: Parameters<RequestHandler>[0]) => { const v = req.header('x-hectyk-org'); return v && v.length <= 100 ? v : undefined; };
+
+/** What someone who can only look may still change: things about themselves, not the organization's work. */
+const OWN = ['/api/me', '/api/preferences', '/api/notifications', '/api/legal'];
+const OWN_ORG = /^\/(leave|organizations|invites\/[^/]+\/(accept|decline))\/?$/;
+const aboutThemselves = (req: Parameters<RequestHandler>[0]) => ['GET', 'HEAD', 'OPTIONS'].includes(req.method) || OWN.includes(req.baseUrl) || (req.baseUrl === '/api/team' && OWN_ORG.test(req.path));
 
 /**
  * Resolves the principal from the verified session. Role comes ONLY from Clerk (publicMetadata.role, set server-side),
@@ -114,23 +138,27 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
     if (c && req.baseUrl !== '/api/me') return next(new HttpError(403, 'account_closing', 'This account is about to close. Open your portal to keep it.'));
     if (c) p.closesAt = c.closesAt;
     if (p.role === 'client') {
-      const m = await Membership.findOne({ memberId: p.clerkUserId }).lean();
-      if (m) {
-        p.ownerId = m.ownerId; p.orgRole = 'member'; p.canBill = !!m.canBill; p.teamAdmin = m.role === 'admin';
-        if (m.role !== 'admin' && m.allProjects === false) p.projectIds = (m.projectIds ?? []).map(String);
-      } else p.orgRole = 'owner';
+      const asked = askedOrg(req);
+      let open = await openOrganization(p.clerkUserId, asked);
+      if (!open) {
+        if (req.baseUrl !== '/api/me') return next(new HttpError(403, 'not_in_organization', 'You’re not in that organization any more.'));
+        p.wrongOrg = true; // they are told, and shown one they are in
+        open = (await openOrganization(p.clerkUserId))!;
+      }
+      await openAs(p, open);
     }
     const b = await banned(p);
     if (b) {
       if (!openWhenBanned(req, p)) return next(suspended());
       p.ban = b;
     }
+    if (p.readOnly && !aboutThemselves(req)) return next(new HttpError(403, 'read_only', 'You can look at this organization’s work, but not change it. Ask its owner if you need to.'));
     req.principal = p;
     next();
   } catch (e) { next(e); }
 };
 
-/** Team members share an account's work but not its money: invoices are for the owner, members given invoice access, and staff. */
+/** People share an organization's work but not its money: invoices are for the owner, members who may see them, and staff. */
 export const canSeeInvoices = (p: Principal | undefined) => p?.orgRole !== 'member' || !!p.canBill;
 export const ownerOrStaff: RequestHandler = (req, _res, next) => (canSeeInvoices(req.principal) ? next() : next(forbidden('Invoices are visible to the account owner only')));
 
@@ -140,8 +168,12 @@ export const optionalAuth: RequestHandler = async (req, _res, next) => {
     try {
       const p = await resolvePrincipal(req);
       if (p && !(await closing(p))) { // a closing account is treated like any visitor
-        const m = p.role === 'client' ? await Membership.findOne({ memberId: p.clerkUserId }).select('ownerId').lean() : null;
-        if (await banned({ ...p, ...(m ? { ownerId: m.ownerId } : {}) })) return next(suspended());
+        if (p.role === 'client') {
+          const open = await openOrganization(p.clerkUserId, askedOrg(req)) ?? { account: p.clerkUserId };
+          // Someone who can only look can't ask for work on the organization's behalf: it's their own request.
+          await openAs(p, isReadOnly(open.member?.role) ? { account: p.clerkUserId } : open);
+        }
+        if (await banned(p)) return next(suspended());
         req.principal = p;
       }
     } catch { /* unauthenticated */ }

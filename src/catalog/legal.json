@@ -1,7 +1,7 @@
 {
-  "version": "3.1",
-  "effective": "2026-12-26",
-  "updated": "2026-12-26",
+  "version": "3.2",
+  "effective": "2027-01-15",
+  "updated": "2026-12-27",
   "changes": [
     {
       "version": "3.0",
@@ -9,6 +9,19 @@
       "documents": ["terms", "privacy"],
       "first": true,
       "summary": []
+    },
+    {
+      "version": "3.2",
+      "effective": "2027-01-15",
+      "documents": ["terms", "privacy"],
+      "summary": [
+        "We own the designs, code and content we create for a project until everything owed for it is paid in full, including if it ends early. Until then, you may use the work only to review it. After that, the work we created specifically for you is yours.",
+        "Your proposal says who maintains the finished work. If your team does, it can keep using our icons, components and other materials in that work permanently.",
+        "If we maintain it and you later end our services, you have 60 days to remove or replace our icons, components and other materials in it.",
+        "If you sign out instead of agreeing to our Terms and Privacy Policy, we record the version, the date and how many times.",
+        "If you add your organization’s details or a billing contact, we keep them, and send invoices and payment reminders to that contact. People in your organization can see who else is in it, and its owner and admins can see what was done there.",
+        "Changes to our Terms apply from the effective date shown at the top, not from the day they are published."
+      ]
     }
   ]
 }

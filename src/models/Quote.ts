@@ -25,6 +25,7 @@ const versionSchema = new Schema(
     oneTimeTotal: { type: Number, required: true },
     monthlyTotal: { type: Number, required: true },
     catalogVersion: { type: Number, required: true },
+    upkeep: { type: String, enum: ['hectyk', 'client'] }, // who maintains the finished work, which decides the licence to our materials (Terms 12.7)
     notes: { type: String, trim: true, maxlength: 3000 },
     validUntil: Date,
     createdBy: String,
@@ -56,6 +57,7 @@ const quoteSchema = new Schema(
     estimateKind: { type: String, enum: ['fixed', 'from', 'custom'], default: 'fixed' },
     answers: { type: Schema.Types.Mixed },
     growthModule: String,
+    upkeep: { type: String, enum: ['hectyk', 'client'] }, // what they asked for, then the current version's; missing on older ones
     carePlanId: String, // the after-launch plan the client asked about (see catalog.carePlans); not part of any total
     included: { type: [new Schema({ id: String, name: String, qty: Number }, { _id: false })], default: [] },
     needsQuote: { type: [new Schema({ id: String, name: String, qty: Number, reason: String }, { _id: false })], default: [] },

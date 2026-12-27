@@ -40,7 +40,7 @@ export function meetingData(m: MeetingDoc): Record<string, string> {
     meeting_title: m.title, meeting_date: longDate(at, tz), meeting_time: clockTime(at, tz), timezone: tz === 'America/Jamaica' ? 'Jamaica time' : tz,
     meeting_month: part({ month: 'short' }).toUpperCase(), meeting_day: part({ day: 'numeric' }),
     ...(m.durationMinutes ? { duration: `${m.durationMinutes} minutes` } : {}),
-    meeting_format: meetingFormat(m), dashboard_url: portalLink('/meetings'),
+    meeting_format: meetingFormat(m), dashboard_url: portalLink('/meetings', m.clerkUserId),
     meeting_url: m.link ?? '', calendar_url: calendarUrl(m) ?? '',
   };
 }

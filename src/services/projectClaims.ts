@@ -15,9 +15,11 @@ import { Retainer } from '../models/Retainer.js';
 import { Membership } from '../models/Team.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 import { findUserByEmail, hasVerifiedEmail } from './identity.js';
+import { moveAgreements } from './legal.js';
 import { moveHolds } from './offers.js';
 import { notifyStaff } from './push.js';
-import { invitationFor } from './teamInvites.js';
+import { ownInUse } from './orgs.js';
+import { invitationsFor } from './teamInvites.js';
 
 /**
  * A client we added ourselves signs up later. If they use the email we have for them, their records move to their account by
@@ -49,10 +51,11 @@ export async function moveRecords(from: string, to: string): Promise<number> {
   const moved = await Promise.all([
     ...([Project, Invoice, FileAsset, DeliveryItem, Handover, Meeting, SupportRequest, Quote, Notification, Approval] as unknown as import('mongoose').Model<{ clerkUserId: string }>[])
       .map((M) => M.updateMany({ clerkUserId: from }, { $set: { clerkUserId: to } })),
+    Notification.updateMany({ accountId: from }, { $set: { accountId: to } }),
     ...([Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<{ clientId: string }>[])
       .map((M) => M.updateMany({ clientId: from }, { $set: { clientId: to } })),
   ]);
-  await moveHolds(from, to);
+  await Promise.all([moveHolds(from, to), moveAgreements(from, to)]);
   return moved.reduce((n, r) => n + r.modifiedCount, 0);
 }
 
@@ -88,9 +91,9 @@ export async function claimByEmail(req: Request, account: string, email: string 
   try {
     if (!email) return false;
     const waiting = await Client.find({ email: email.toLowerCase(), linkedTo: { $exists: false } }).limit(2).select('name').lean();
-    if (!waiting.length || !(await hasVerifiedEmail(account, email)) || await Membership.exists({ memberId: account })) return false;
-    const invite = await invitationFor(email);
-    if (invite && invite.status !== 'blocked') return false;
+    if (!waiting.length || !(await hasVerifiedEmail(account, email))) return false;
+    // In someone's organization, or invited to one, and with nothing of their own: the work may be that organization's.
+    if ((await Membership.exists({ memberId: account }) || (await invitationsFor(email)).length) && !(await ownInUse(account))) return false;
     if (waiting.length > 1) {
       // Can't tell which is theirs, and guessing could show them someone else's work. Said once per account.
       if (!quiet && !(await AuditEvent.exists({ action: 'client.unclear', entityId: account }))) {

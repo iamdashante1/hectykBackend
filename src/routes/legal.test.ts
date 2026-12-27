@@ -39,19 +39,23 @@ const mail: { to: string; template: string; data: Record<string, string> }[] = [
 vi.mock('../services/email.js', () => ({ teamAddress: () => 'team@app.test', sendTemplate: async (o: any) => { if (o.to.startsWith('broken')) return { status: 'failed', error: 'no' }; mail.push(o); return { status: 'accepted', providerId: 'x' }; } }));
 
 let mongod: MongoMemoryServer, app: import('express').Express;
-const { Agreement, LegalNotice } = await import('../models/Agreement.js');
+const { Agreement, LegalNotice, LegalSignOut } = await import('../models/Agreement.js');
 const { Ban } = await import('../models/Ban.js');
 const { Closure } = await import('../models/Closure.js');
 const { Membership } = await import('../models/Team.js');
 const { Notification, SupportRequest } = await import('../models/Desk.js');
 const { EmailLog } = await import('../models/EmailLog.js');
-const { ClientNote, AuditEvent } = await import('../models/Admin.js');
+const { Client, ClientNote, AuditEvent } = await import('../models/Admin.js');
 const { Invoice } = await import('../models/Invoice.js');
 const { Project } = await import('../models/Work.js');
 const { Quote } = await import('../models/Quote.js');
 const { FileAsset } = await import('../models/FileAsset.js');
+const { moveRecords } = await import('../services/projectClaims.js');
 const { forgetUser } = await import('../services/accounts.js');
-const { agree, approve, askAdmins, askFor, LEGAL, newer, progress, sendAnnouncements } = await import('../services/legal.js');
+const { agree, approve, askAdmins, askFor, LEGAL, LEGAL_TEXTS, newer, progress, recordFor, sendAnnouncements, signedOutInstead, standings, waitingForApproval } = await import('../services/legal.js');
+
+/** Only the version everyone was first asked about, so these tests don't depend on what is being announced now. */
+const BASE = { ...LEGAL, changes: LEGAL.changes.filter((c) => c.first) };
 
 beforeAll(async () => {
   mongod = await MongoMemoryServer.create();
@@ -127,7 +131,7 @@ describe('agreeing to the Terms and Privacy Policy', () => {
 
 describe('a later change', () => {
   const who = () => ({ clerkUserId: me, ip: '1.1.1.1', userAgent: 'x' });
-  const next = { ...LEGAL, version: '4.1', changes: [...LEGAL.changes, { version: '4.0', effective: '2027-03-01', documents: ['terms' as const], summary: ['Late fees changed.'] }] };
+  const next = { ...BASE, version: '4.1', changes: [...BASE.changes, { version: '4.0', effective: '2027-03-01', documents: ['terms' as const], summary: ['Late fees changed.'] }] };
   const before = new Date('2027-03-01T04:59:00Z'), after = new Date('2027-03-01T05:00:00Z'); // midnight in Jamaica
 
   it('stays quiet until it is approved, may wait until it takes effect, and then has to be answered', async () => {
@@ -143,6 +147,21 @@ describe('a later change', () => {
     expect(await Agreement.countDocuments({ clerkUserId: me })).toBe(2); // the earlier one is kept
   });
 
+  it('3.2 asks everyone who agreed to 3.0 or 3.1, once it is announced', async () => {
+    const c = LEGAL.changes.find((x) => x.version === '3.2')!, on = new Date('2026-12-28T12:00:00Z');
+    const mate = login('mate31');
+    await Agreement.create([{ clerkUserId: me, version: '3.0', how: 'portal', at: on }, { clerkUserId: mate, version: '3.1', how: 'portal', at: on }]);
+    for (const id of [me, mate]) expect(await askFor(id, on)).toBeNull();
+    await approve('3.2', 'boss', on);
+    for (const id of [me, mate]) {
+      expect(await askFor(id, on)).toMatchObject({ kind: 'upcoming', effective: c.effective, summary: c.summary });
+      expect(await askFor(id, new Date(`${c.effective}T12:00:00Z`))).toMatchObject({ kind: 'changed' });
+    }
+    await sendAnnouncements(on);
+    expect(mail.map((m) => m.template)).toEqual(['legal-update', 'legal-update']);
+    expect((await progress(on)).changes[0]!.preview!.text).toContain(c.summary.at(-1)!);
+  });
+
   it('is not raised by a small wording fix', async () => {
     await agree(who(), LEGAL.version, 'portal');
     expect(await askFor(me, after, { ...LEGAL, version: '3.1' })).toBeNull();
@@ -156,8 +175,170 @@ describe('a later change', () => {
   });
 });
 
+describe('who agreed to what', () => {
+  const next = { ...BASE, version: '4.0', changes: [...BASE.changes, { version: '4.0', effective: '2027-03-01', documents: ['terms' as const], summary: ['Late fees changed.'] }] };
+  const after = new Date('2027-03-02T12:00:00Z');
+  const person = async (id: string, now = after, legal = next) => (await standings(now, legal)).people.find((p) => p.id === id)!;
+  const signOut = (id = me, version = LEGAL.version, role?: string) => request(app).post('/api/legal/sign-out').set(as(id, role)).send({ version });
+
+  it('keeps the wording of every version anyone could have agreed to', () => {
+    for (const v of [LEGAL.version, ...LEGAL.changes.map((c) => c.version)]) {
+      for (const d of ['terms', 'privacy'] as const) expect(LEGAL_TEXTS[v]?.[d].sections.length, `${v} ${d}: run npm run catalog in Frontend`).toBeGreaterThan(5);
+    }
+    expect(LEGAL_TEXTS[LEGAL.version]!.effective).toBe(LEGAL.effective);
+  });
+
+  it('lists every client by the version they agreed to, not staff', async () => {
+    login('boss', { role: 'admin' }); const old = login('old'), small = login('small');
+    await agree({ clerkUserId: me, ip: '1.1.1.1', userAgent: 'x' }, '4.0', 'portal', next);
+    await Agreement.create({ clerkUserId: old, version: '3.0', how: 'sign-up', at: new Date() });
+    const list = await standings(after, next);
+    expect(list.version).toBe('4.0');
+    expect(list.people.map((p) => [p.id, p.state])).toEqual([[me, 'latest'], [old, 'older'], [small, 'never']]);
+    expect(list.people[0]!.agreements).toMatchObject([{ version: '4.0', how: 'portal' }]);
+    expect(JSON.stringify(list)).not.toContain('1.1.1.1');
+  });
+
+  it('says whether an older version will be asked about: only once the change is announced', async () => {
+    await Agreement.create({ clerkUserId: me, version: '3.0', how: 'portal', at: new Date() });
+    expect(await person(me)).toMatchObject({ state: 'older', asked: false });
+    await LegalNotice.create({ _id: '4.0', approvedAt: new Date() });
+    expect(await person(me)).toMatchObject({ state: 'older', asked: true });
+    expect(await person(login('new'))).toMatchObject({ state: 'never', asked: true });
+  });
+
+  it('records signing out instead of agreeing, how often, and keeps it beside a later yes', async () => {
+    await signOut().expect(204); await signOut().expect(204);
+    expect(await LegalSignOut.find().lean()).toMatchObject([{ clerkUserId: me, version: LEGAL.version, times: 2 }]);
+    await say({ version: LEGAL.version, how: 'portal' }).expect(200);
+    await signOut().expect(204); // nothing left to agree to: an ordinary sign-out
+    const p = await person(me, new Date(), LEGAL);
+    expect(p).toMatchObject({ state: 'latest', signOuts: [{ version: LEGAL.version, times: 2 }] });
+    expect(p.agreements).toHaveLength(1);
+  });
+
+  it('counts two tabs signing out at once, and ignores a version that isn’t being asked about', async () => {
+    await LegalSignOut.init();
+    await Promise.all([1, 2, 3].map(() => signedOutInstead(me, LEGAL.version)));
+    expect(await LegalSignOut.find().lean()).toMatchObject([{ times: 3 }]);
+    await signOut(me, '1.0').expect(204);
+    expect(await LegalSignOut.countDocuments()).toBe(1);
+  });
+
+  it('shows the list and the wording to admins only', async () => {
+    login('boss', { role: 'admin' }); login('helper', { role: 'team' });
+    for (const path of ['people', `texts/${LEGAL.version}`]) {
+      await request(app).get(`/api/staff/legal/${path}`).expect(401);
+      await request(app).get(`/api/staff/legal/${path}`).set(as()).expect(403);
+      await request(app).get(`/api/staff/legal/${path}`).set(as('helper', 'team')).expect(403);
+      await request(app).get(`/api/staff/legal/${path}`).set(as('boss', 'admin')).expect(200);
+    }
+    const old = (await request(app).get('/api/staff/legal/texts/3.0').set(as('boss', 'admin'))).body.data;
+    expect(old).toMatchObject({ version: '3.0', effective: '2026-12-16' });
+    expect(JSON.stringify(old)).not.toBe(JSON.stringify({ version: '3.0', ...LEGAL_TEXTS['3.1'] }));
+    for (const v of ['9.9', 'constructor']) await request(app).get(`/api/staff/legal/texts/${v}`).set(as('boss', 'admin')).expect(404);
+    await request(app).post('/api/legal/sign-out').send({ version: LEGAL.version }).expect(401);
+    await signOut('boss', LEGAL.version, 'admin').expect(403);
+  });
+});
+
+describe('what waits for an admin', () => {
+  const next = { ...BASE, version: '4.0', changes: [...BASE.changes, { version: '4.0', effective: '2027-03-01', documents: ['terms' as const], summary: ['Late fees changed.'] }] };
+
+  it('gives the last whole day to approve, and says when it is too late', async () => {
+    // 1 March less seven days is the start of 22 February in Jamaica, so 21 February is the last day.
+    const last = new Date('2027-02-22T04:59:00Z'), over = new Date('2027-02-22T05:01:00Z');
+    expect(await waitingForApproval(last, next)).toEqual([{ version: '4.0', documents: 'Terms & Conditions', effective: '2027-03-01', approveBy: '2027-02-21', late: false }]);
+    expect(await waitingForApproval(over, next)).toMatchObject([{ late: true }]);
+    await expect(approve('4.0', 'boss', over, next)).rejects.toMatchObject({ code: 'too_late' });
+    await approve('4.0', 'boss', last, next);
+    expect(await waitingForApproval(last, next)).toEqual([]);
+  });
+
+  it('is on Home for admins, not for the rest of the team', async () => {
+    login('boss', { role: 'admin' }); login('helper', { role: 'team' });
+    const legal = async (id: string, role: string) => (await request(app).get('/api/staff/queues').set(as(id, role)).expect(200)).body.data.legal;
+    expect(await legal('boss', 'admin')).toHaveLength(LEGAL.changes.filter((c) => !c.first).length);
+    expect(await legal('helper', 'team')).toEqual([]);
+  });
+});
+
+describe('our own team', () => {
+  const mine = (id: string, role: string) => request(app).get('/api/staff/legal/mine').set(as(id, role));
+
+  it('is asked in the app with the wording, agrees for themselves, and isn’t counted as a client', async () => {
+    login('boss', { role: 'admin' }); login('helper', { role: 'team' });
+    await mine(me, 'client').expect(403);
+    const first = (await mine('helper', 'team').expect(200)).body.data;
+    expect(first).toMatchObject({ version: LEGAL.version, ask: { kind: 'first' }, text: { version: LEGAL.version } });
+    await request(app).post('/api/staff/legal/mine/sign-out').set(as('helper', 'team')).send({ version: LEGAL.version }).expect(204);
+    await request(app).post('/api/staff/legal/mine/agree').set(as('helper', 'team')).send({ version: '1.0' }).expect(409);
+    await request(app).post('/api/staff/legal/mine/agree').set(as('helper', 'team')).send({ version: LEGAL.version }).expect(200);
+    expect((await mine('helper', 'team')).body.data).toEqual({ version: LEGAL.version, ask: null });
+    expect((await mine('boss', 'admin')).body.data.ask).toMatchObject({ kind: 'first' });
+    const list = await standings();
+    expect(list.people.map((p) => p.id)).toEqual([me]);
+    expect(list.team).toMatchObject([{ id: 'boss', state: 'never' }, { id: 'helper', state: 'latest', agreements: [{ how: 'app' }], signOuts: [{ times: 1 }] }]);
+    expect(await progress()).toMatchObject({ people: 1, agreed: 0 });
+  });
+});
+
+describe('recording a client’s approval', () => {
+  const now = new Date(`${LEGAL.updated}T20:00:00Z`);
+  const good = { version: LEGAL.version, method: 'paper' as const, date: LEGAL.updated, note: 'Signed copy in the office folder' };
+  const post = (id: string, body: object, by = 'boss', role = 'admin') => request(app).post(`/api/staff/legal/people/${id}/record`).set(as(by, role)).send(body);
+  beforeEach(() => { login('boss', { role: 'admin', first: 'Dana' }); login('helper', { role: 'team' }); });
+
+  it('says who wrote it down, how and where the proof is, stops the portal asking, and is audited', async () => {
+    await request(app).post(`/api/staff/legal/people/${me}/record`).send(good).expect(401);
+    await post(me, good, 'helper', 'team').expect(403);
+    await post(me, good, me, 'client').expect(403);
+    const list = (await post(me, good).expect(201)).body.data;
+    expect(list.people[0]).toMatchObject({ state: 'latest', asked: false, agreements: [{ how: 'recorded', recorded: { by: 'Dana', method: 'paper', note: good.note } }] });
+    expect(await ask()).toBeNull();
+    expect(await AuditEvent.findOne({ action: 'legal.record' }).lean()).toMatchObject({ actorId: 'boss', entityId: me });
+    const html = (await request(app).get('/api/me/export').set(as()).expect(200)).body.data.html;
+    expect(html).toContain('You told us on paper, and Hectyk recorded it');
+    await forgetUser(me);
+    expect((await Agreement.findOne({ clerkUserId: me }).lean())!.note).toBeUndefined();
+  });
+
+  it('never replaces what the client did themselves, and is saved once', async () => {
+    await say({ version: LEGAL.version, how: 'portal' }).expect(200);
+    expect((await post(me, good).expect(409)).body.error.code).toBe('already_agreed');
+    expect(await Agreement.find().lean()).toMatchObject([{ how: 'portal' }]);
+    const other = login('other');
+    await Agreement.init();
+    expect((await Promise.all([post(other, good), post(other, good)])).map((r) => r.status).sort()).toEqual([201, 409]);
+  });
+
+  it('refuses another version, a day to come, a day before the wording existed, no note, staff and strangers', async () => {
+    const dayAfter = (n: number) => new Date(now.getTime() + n * 864e5).toISOString().slice(0, 10);
+    await expect(recordFor(me, 'boss', { ...good, version: '3.0' }, now)).rejects.toMatchObject({ code: 'other_version' });
+    await expect(recordFor(me, 'boss', { ...good, date: dayAfter(1) }, now)).rejects.toMatchObject({ code: 'future_date' });
+    await expect(recordFor(me, 'boss', { ...good, date: dayAfter(-1) }, now)).rejects.toMatchObject({ code: 'too_early' });
+    await post(me, { ...good, note: ' ' }).expect(422); await post(me, { ...good, method: 'telepathy' }).expect(422); await post(me, { ...good, date: 'soon' }).expect(422);
+    for (const id of ['helper', 'nobody', 'local_64b000000000000000000000']) await post(id, good).expect(404);
+    expect(await Agreement.countDocuments()).toBe(0);
+  });
+
+  it('works for a client without an account, and moves with them without touching their own', async () => {
+    const c = await Client.create({ name: 'Corner Shop', createdBy: 'boss' }), id = `local_${c.id}`;
+    const shop = (await post(id, good).expect(201)).body.data.people.find((p: { id: string }) => p.id === id);
+    expect(shop).toMatchObject({ name: 'Corner Shop', local: true, state: 'latest', asked: false });
+    await moveRecords(id, me);
+    expect(await ask()).toBeNull();
+    expect(await Agreement.find().lean()).toMatchObject([{ clerkUserId: me, how: 'recorded' }]);
+    const mate = login('mate2');
+    await say({ version: LEGAL.version, how: 'sign-up' }, mate).expect(200);
+    await Agreement.create({ clerkUserId: 'local_x', version: LEGAL.version, how: 'recorded', at: now });
+    await moveRecords('local_x', mate);
+    expect(await Agreement.find({ clerkUserId: mate }).lean()).toMatchObject([{ how: 'sign-up' }]);
+  });
+});
+
 describe('announcing a change', () => {
-  const next = { ...LEGAL, version: '4.0', changes: [...LEGAL.changes, { version: '4.0', effective: '2027-03-01', documents: ['terms' as const], summary: ['Late fees changed.', 'Care plans changed.'] }] };
+  const next = { ...BASE, version: '4.0', changes: [...BASE.changes, { version: '4.0', effective: '2027-03-01', documents: ['terms' as const], summary: ['Late fees changed.', 'Care plans changed.'] }] };
   const now = new Date('2027-02-10T12:00:00Z');
 
   it('tells admins only, once, and nothing reaches a client before one of them approves', async () => {
@@ -179,7 +360,7 @@ describe('announcing a change', () => {
 
   it('does not announce the version everyone was first asked about', async () => {
     login('boss', { role: 'admin' });
-    expect(await askAdmins(now, LEGAL)).toBe(0); expect((await progress(now, LEGAL)).changes).toEqual([]);
+    expect(await askAdmins(now, BASE)).toBe(0); expect((await progress(now, BASE)).changes).toEqual([]);
   });
 
   it('refuses less than a week’s notice, and versions that don’t exist', async () => {
@@ -210,7 +391,7 @@ describe('announcing a change', () => {
     expect((await request(app).get('/api/staff/legal').set(as('helper', 'team'))).status).toBe(403);
     expect((await request(app).post('/api/staff/legal/3.0/approve').set(as('helper', 'team'))).status).toBe(403);
     expect((await request(app).post('/api/staff/legal/3.0/approve').set(as())).status).toBe(403);
-    expect((await request(app).get('/api/staff/legal').set(as('boss', 'admin'))).body.data).toMatchObject({ version: LEGAL.version, people: 1, agreed: 0, changes: [] });
+    expect((await request(app).get('/api/staff/legal').set(as('boss', 'admin'))).body.data).toMatchObject({ version: LEGAL.version, people: 1, agreed: 0 });
     expect((await request(app).post('/api/staff/legal/3.0/approve').set(as('boss', 'admin'))).status).toBe(404);
   });
 });

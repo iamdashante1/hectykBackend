@@ -255,22 +255,25 @@ describe('accounts and teams', () => {
     ['a file', () => FileAsset.create({ clerkUserId: 'solo', uploadedBy: 'solo', name: 'a.pdf', publicId: 'clients/solo/a', resourceType: 'raw', bytes: 1 })],
     ['a support request', () => SupportRequest.create({ ref: 'SUP-1', clerkUserId: 'solo', email: 'solo@example.com', subject: 'Help', message: 'Please help me' })],
     ['a meeting', () => Meeting.create({ clerkUserId: 'solo', email: 'solo@example.com', title: 'Chat' })],
-  ])('someone with %s of their own can’t be moved onto a team', async (_w, make) => {
+  ])('someone with %s of their own keeps it, and can join an organization as well', async (_w, make) => {
     await make();
     const inv = await Invitation.create({ ownerId: 'boss', email: 'solo@example.com', invitedBy: 'boss' });
-    expect((await post(`/api/team/invites/${inv.id}/accept`, {}, as('solo')).expect(409)).body.error.code).toBe('has_own_work');
+    await post(`/api/team/invites/${inv.id}/accept`, {}, as('solo')).expect(200);
+    const { Organization } = await import('../models/Team.js');
+    expect(await Organization.exists({ accountId: 'solo', ownerPerson: 'solo' })).toBeTruthy(); // theirs to open, next to the one they joined
   });
-  it('a meeting that is over doesn’t stop them', async () => {
+  it('a meeting that is over doesn’t count as work of their own', async () => {
     await Meeting.create({ clerkUserId: 'solo', email: 'solo@example.com', title: 'Chat', status: 'confirmed', startsAt: ago(3), durationMinutes: 30 });
     const inv = await Invitation.create({ ownerId: 'boss', email: 'solo@example.com', invitedBy: 'boss' });
     await post(`/api/team/invites/${inv.id}/accept`, {}, as('solo')).expect(200);
     expect(await Membership.countDocuments({ memberId: 'solo' })).toBe(1);
   });
-  it('linking a client can be tried again after it failed, and never goes to a team member', async () => {
+  it('linking a client can be tried again after it failed, and works for someone in an organization too', async () => {
     const c = await Client.create({ name: 'Kim', createdBy: 's' }), from = `local_${c.id}`;
     await Project.create({ clerkUserId: from, name: 'Site' });
     await join('mel');
-    expect((await post(`/api/staff/clients/${from}/link`, { clerkUserId: 'mel' })).status).toBe(409);
+    const other = await Client.create({ name: 'Mel', createdBy: 's' });
+    await post(`/api/staff/clients/local_${other.id}/link`, { clerkUserId: 'mel' }).expect(200);
     vi.spyOn(Invoice, 'updateMany').mockImplementationOnce(() => { throw new Error('database went away'); });
     await post(`/api/staff/clients/${from}/link`, { clerkUserId: 'kim' }).expect(500);
     await post(`/api/staff/clients/${from}/link`, { clerkUserId: 'kim' }).expect(200);

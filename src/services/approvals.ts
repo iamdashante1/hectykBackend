@@ -23,7 +23,7 @@ export async function askForApproval(p: { id: string; clerkUserId: string; statu
   // Pitches aren't in the portal, and the portal can be offline: then the client needs the page too.
   const page = local || !env.PORTAL_ENABLED || p.status === 'pitch';
   const link = page ? newLinkToken() : null;
-  const url = link ? apiUrl(`/api/review/${link.token}`) : portalLink(`/projects/${p.id}`);
+  const url = link ? apiUrl(`/api/review/${link.token}`) : portalLink(`/projects/${p.id}`, p.clerkUserId);
   if (!url) return null;
   const title = b.template === 'design-review' ? b.deliverable : FINAL_TITLE;
   const a = await Approval.create({

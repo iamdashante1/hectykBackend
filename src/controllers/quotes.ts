@@ -21,8 +21,9 @@ import { known, visibleQuotes } from './agreements.js';
 import { notifyStaff } from '../services/push.js';
 import { proposalAccepted } from '../services/projectEmails.js';
 import { requestSchema } from '../schemas/quotes.js';
-import { currentOf, ensureVersions, jmd, latestSent, mirror, versionsOf } from '../services/proposals.js';
+import { currentOf, ensureVersions, jmd, latestSent, mirror, UPKEEP, versionsOf } from '../services/proposals.js';
 import { quoteOwner, recordEngagement, releaseHold, useHold } from '../services/offers.js';
+import { homeAccount, keepOwn, savedName } from '../services/orgs.js';
 import { refuseStaff } from '../services/staffAccounts.js';
 
 /** Handlers for routes/quotes.ts (wiring, paths and middleware live there). */
@@ -54,17 +55,21 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
     const fit = b.answers ? checkFit(b.answers, b.tierId) : null;
     if (fit) throw new HttpError(422, fit.code, fit.message);
     if (b.carePlanId && !catalog.carePlans.some((c) => c.id === b.carePlanId)) throw new HttpError(422, 'invalid_care_plan', 'Unknown care plan');
+    if (b.carePlanId && b.upkeep === 'client') throw new HttpError(422, 'upkeep_mismatch', 'A care plan is for websites we look after. Choose one or the other.');
     const care = catalog.carePlans.find((c) => c.id === b.carePlanId);
+    const upkeep = b.upkeep ?? (care ? 'hectyk' as const : undefined);
     const priced = priceQuote(b.tierId, b.items, { growthModule: b.growthModule, described: !!b.answers });
     const triggers = b.answers ? quoteTriggers(b.answers, priced.tier.id) : [];
     const estimateKind = priced.estimateKind === 'fixed' && triggers.length ? 'from' : priced.estimateKind;
+    // Their own request while they are in other organizations too: it stays with them.
+    if (req.principal && !isStaff(req) && ownerOf(req) === req.principal.clerkUserId && await Membership.exists({ memberId: req.principal.clerkUserId })) await keepOwn(req.principal.clerkUserId);
     const quote = await Quote.create({
       number: formatRef('Q', await nextSeq('quote')),
       tierId: priced.tier.id, lines: priced.lines, oneTimeTotal: priced.oneTimeTotal, monthlyTotal: priced.monthlyTotal,
       catalogVersion: catalog.version, contact: { name: b.name, email: b.email }, message: b.message,
       // The account's, whoever on its team sent it. Someone on our own team trying the configurator isn't a client.
       ...(req.principal && !isStaff(req) ? { clerkUserId: ownerOf(req), openedBy: req.principal.clerkUserId } : {}),
-      estimateKind, answers: b.answers, growthModule: b.growthModule, carePlanId: care?.id, included: priced.included, needsQuote: priced.needsQuote, triggers,
+      estimateKind, answers: b.answers, growthModule: b.growthModule, upkeep, carePlanId: care?.id, included: priced.included, needsQuote: priced.needsQuote, triggers,
       idempotencyKey: b.idempotencyKey,
     });
     if (!isStaff(req)) await recordEngagement(req.principal ? { account: ownerOf(req) } : { email: b.email }, 'quote');
@@ -76,6 +81,7 @@ export const postQuotes: RequestHandler = async (req, res, next) => {
         priced.included.length ? `Already included: ${priced.included.map((i) => `${i.name} × ${i.qty}`).join(', ')}` : '',
         [...priced.needsQuote.map((n) => `${n.name} × ${n.qty}: ${n.reason}`), ...triggers.map((t) => t.reason)].length
           ? `Needs scoping:\n${[...priced.needsQuote.map((n) => `${n.name} × ${n.qty}: ${n.reason}`), ...triggers.map((t) => t.reason)].join('\n')}` : '',
+        upkeep ? `Maintained afterwards by: ${upkeep === 'client' ? 'their own team' : UPKEEP.hectyk.who}` : '',
         care ? `Asked about care plan: ${care.name} (from ${money(care.fromMonthly)} / month, not in the total)` : '',
         b.answers ? `Answers: ${JSON.stringify(b.answers)}` : '',
       ].filter(Boolean).join('\n');
@@ -143,8 +149,8 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     if (!existing) throw notFound('Quote');
     const person = existing.clerkUserId || existing.clientId || b.clerkUserId;
     if (!person) throw new HttpError(422, 'owner_required', 'This quote is not linked to an account; supply clerkUserId');
-    // Someone on a client's team: the work belongs to the account they are on.
-    const owner = (await Membership.findOne({ memberId: person }).select('ownerId').lean())?.ownerId ?? person;
+    // Older quotes from someone in a client's organization were filed under that person: the work belongs to the organization.
+    const owner = await homeAccount(person);
     await refuseStaff({ id: owner });
     const refused = new HttpError(409, 'invalid_state', 'Only an accepted quote that has not been converted can be converted');
     if (existing.status !== 'accepted') throw refused;
@@ -152,7 +158,7 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     // Invoices hold minor units (x100) so they line up with the payment provider; recurring lines are not invoiced here.
     // The version the client accepted (old quotes without versions: their own lines).
     const v = versionsOf(existing).find((x) => x.n === existing.acceptedVersion) ?? currentOf(existing);
-    const contact = existing.contact!;
+    const contact = existing.contact!, billedTo = (await savedName(owner)) ?? contact.name; // the organization, once it has given itself a name
     const lineItems = invoiceLines(v.lines.filter((l) => l.billing === 'one-time'), v.discount, v.offer?.name ?? 'discount');
     if (!lineItems.length) throw new HttpError(422, 'nothing_to_invoice', 'This proposal has no one-time lines to invoice. Set up its monthly billing as a retainer instead');
     // Everything that can be refused has been: from here the status is what stops a second conversion.
@@ -161,25 +167,25 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     const undo: (() => Promise<unknown>)[] = [() => Quote.updateOne({ _id: id }, { $set: { status: 'accepted' }, $unset: { invoiceId: 1, projectId: 1 }, $inc: { __v: 1 } })];
     try {
       const invoice = await Invoice.create({
-        number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: contact.name, clientEmail: contact.email, currency: q.currency,
+        number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: billedTo, clientEmail: contact.email, currency: q.currency,
         lineItems, total: lineItems.reduce((s, l) => s + l.unitAmount, 0), status: 'draft', dueDate: new Date(Date.now() + b.dueDays * 864e5),
       });
       undo.push(() => invoice.deleteOne());
-      const project = await Project.create({ clerkUserId: owner, name: b.projectName, tierId: q.tierId, quoteId: q._id });
+      const project = await Project.create({ clerkUserId: owner, name: b.projectName, tierId: q.tierId, upkeep: v.upkeep ?? undefined, quoteId: q._id });
       undo.push(() => project.deleteOne(), () => DeliveryItem.deleteMany({ projectId: project._id }));
       const addons = v.lines.filter((l) => l.kind === 'addon');
       await DeliveryItem.insertMany(addons.map((l) => ({ clerkUserId: owner, quoteId: q._id, projectId: project._id, addonId: l.id, name: l.name, qty: l.qty, billing: l.billing })));
       q.invoiceId = invoice._id; q.projectId = project._id;
       await q.save();
       // Monthly lines and the care plan become a retainer, paused: billing starts only when staff switch it on.
-      const care = catalog.carePlans.find((c) => c.id === q.carePlanId);
+      const care = v.upkeep === 'client' ? undefined : catalog.carePlans.find((c) => c.id === q.carePlanId); // they asked for a plan, then agreed to look after it themselves
       const monthly = [
         ...v.lines.filter((l) => l.billing === 'monthly').map((l) => ({ description: l.name, quantity: l.qty, unitAmount: l.unitPrice * 100 })),
         ...(care ? [{ description: `${care.name} care plan`, quantity: 1, unitAmount: care.fromMonthly * 100 }] : []),
       ];
       undo.push(() => Retainer.deleteMany({ quoteId: q.id }));
       const retainer = monthly.length
-        ? await Retainer.create({ clientId: owner, clientName: contact.name, clientEmail: contact.email, title: `${b.projectName}: monthly`, projectId: project.id, quoteId: q.id, lines: monthly, currency: q.currency, dayOfMonth: Math.min(new Date().getUTCDate(), 28), status: 'paused' })
+        ? await Retainer.create({ clientId: owner, clientName: billedTo, clientEmail: contact.email, title: `${b.projectName}: monthly`, projectId: project.id, quoteId: q.id, lines: monthly, currency: q.currency, dayOfMonth: Math.min(new Date().getUTCDate(), 28), status: 'paused' })
         : null;
       await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" and draft ${invoice.number}${retainer ? ' (+ paused retainer)' : ''}`);
       res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice.id, projectId: project.id, deliveryItems: addons.length, retainerId: retainer?.id ?? null } });

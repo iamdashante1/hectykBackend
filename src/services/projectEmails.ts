@@ -32,7 +32,7 @@ async function liveUrl(projectId: string) { return (await Handover.findOne({ pro
 
 /** The template's data, and the notice for the portal's bell (none for the thank you: it is a letter). */
 async function compose(p: ProjectLike, b: ProjectEmail, direct?: Direct): Promise<{ data: Record<string, string>; note?: string }> {
-  const base = { project_name: p.name, project_url: p.id ? portalLink(`/projects/${p.id}`) : '' };
+  const base = { project_name: p.name, project_url: p.id ? portalLink(`/projects/${p.id}`, p.clerkUserId) : '' };
   switch (b.template) {
     case 'kickoff': {
       const quote = p.quoteId ? await Quote.findById(p.quoteId).select('number').lean() : null;

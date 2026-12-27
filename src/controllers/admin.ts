@@ -19,6 +19,7 @@ import { Membership } from '../models/Team.js';
 import { describeUsers, inviteUser } from '../services/identity.js';
 import { date, clientBody, noteBody, expenseBody, expensePatch, taskBody, expoToken } from '../schemas/admin.js';
 import { isBannedAccount } from '../services/bans.js';
+import { keepOwn } from '../services/orgs.js';
 import { refuseStaff } from '../services/staffAccounts.js';
 import { linkExistingAccount, moveRecords } from '../services/projectClaims.js';
 
@@ -184,7 +185,7 @@ export const postClientsByIdLink: RequestHandler = async (req, res, next) => {
     if (!c) throw notFound('Client');
     if (c.linkedTo && c.linkedTo !== clerkUserId) throw new HttpError(409, 'invalid_state', 'This client is already linked to an account');
     if (!(await describeUsers([clerkUserId]))[clerkUserId]) throw new HttpError(422, 'unknown_account', 'That portal account was not found');
-    if (await Membership.exists({ memberId: clerkUserId })) throw new HttpError(409, 'team_member', 'They are on another client’s team, so they would not see this work. Link it to the account’s owner instead.');
+    if (await Membership.exists({ memberId: clerkUserId })) await keepOwn(clerkUserId); // in someone's organization too: this work is their own
     const from = `${LOCAL_PREFIX}${c.id}`;
     if (await isBannedAccount(from) || await isBannedAccount(clerkUserId)) throw new HttpError(409, 'client_banned', 'This client is banned. Lift the ban first.');
     // Taking the client first means two people can't each link it to a different account.

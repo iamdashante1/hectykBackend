@@ -7,10 +7,12 @@ import { fingerprint } from '../lib/tokens.js';
 import { Client } from '../models/Admin.js';
 import { Ban } from '../models/Ban.js';
 import { Membership } from '../models/Team.js';
+import { ownInUse, personOf } from './orgs.js';
 
 /**
  * Banning a client. The lock itself is in middleware/auth.ts and goes by this record on every request, so it works at once and
- * covers routes added later. Banning an account's owner locks out everyone on it; banning a team member stops only them.
+ * covers routes added later. Banning a person closes every organization they own to everyone in it; banning an extra organization (its
+ * own id) closes only that one; banning a member stops only them.
  * Nothing of theirs is cancelled or deleted: staff decide that, and lifting the ban puts everything back.
  */
 export const hashEmail = (email: string) => fingerprint(`ban:${email.trim().toLowerCase()}`);
@@ -21,18 +23,26 @@ const STILL_SENT = new Set(['account-suspended', 'account-restored', 'account-cl
 
 export const isBannedEmail = async (email: string | null | undefined) => !!email && !!(await Ban.exists({ emailHashes: hashEmail(email) }));
 
-/** The person is banned, or is on the team of someone who is. */
+/** The account is banned, or the person who owns it is. Being in someone else's banned organization doesn't count: only that one is closed to them. */
 export async function isBannedAccount(id: string | null | undefined) {
   if (!id) return false;
-  const m = await Membership.findOne({ memberId: id }).select('ownerId').lean();
-  return !!(await Ban.exists({ clerkUserId: { $in: [id, ...(m ? [m.ownerId] : [])] } }));
+  return !!(await Ban.exists({ clerkUserId: { $in: [id, await personOf(id)] } }));
 }
 export const isBanned = async (who: { account?: string | null; email?: string | null }) => (await isBannedAccount(who.account)) || (await isBannedEmail(who.email));
 
+/** Someone with nothing of their own, whose every organization is banned: there is nothing they could open. */
+async function lockedOut(person: string) {
+  const accounts = (await Membership.find({ memberId: person }).select('ownerId').lean()).map((m) => m.ownerId);
+  if (!accounts.length || !(await Promise.all(accounts.map(isBannedAccount))).every(Boolean)) return false;
+  return !(await ownInUse(person));
+}
+
 export async function mayEmail(to: string, recipientId: string | undefined, template: string) {
-  if (STILL_SENT.has(template) || !(await isBanned({ account: recipientId, email: to }))) return true;
-  // Invoices go to the account's owner. People on their team can't open them while it's suspended.
-  return MONEY.has(template) && !(recipientId && await Membership.exists({ memberId: recipientId }));
+  if (STILL_SENT.has(template)) return true;
+  if (recipientId && await lockedOut(recipientId)) return false;
+  if (!(await isBanned({ account: recipientId, email: to }))) return true;
+  // Invoices still go to the account's owner. Members don't get them: they can't open them (services/teamNotify.ts).
+  return MONEY.has(template);
 }
 
 /** Before staff send a banned client something to sign or accept: they couldn't open it. */

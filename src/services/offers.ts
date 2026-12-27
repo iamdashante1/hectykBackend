@@ -7,10 +7,10 @@ import { logger } from '../lib/logger.js';
 import { Client } from '../models/Admin.js';
 import { type HoldDoc, type HOLD_SOURCES, Offer, OfferHold, type OfferDoc } from '../models/Offer.js';
 import { Quote, type QuoteDoc } from '../models/Quote.js';
-import { Membership } from '../models/Team.js';
 import { Project } from '../models/Work.js';
 import { flagOn } from './flags.js';
 import { getUserEmail, hasVerifiedEmail } from './identity.js';
+import { accountsOf, homeAccount, personOf } from './orgs.js';
 
 /**
  * Promos. While one runs, a new client who engages (enquiry, quote, brief, meeting, onboarding, a project or proposal from us) keeps its
@@ -46,16 +46,17 @@ async function resolve(who: Who): Promise<{ account?: string; email?: string }> 
     if (c?.linkedTo) return resolve({ account: c.linkedTo });
     return { account: who.account, email: c?.email?.toLowerCase() || undefined };
   }
-  const account = (await Membership.findOne({ memberId: who.account }).select('ownerId').lean())?.ownerId ?? who.account;
+  const account = await homeAccount(who.account);
   const email = (await getUserEmail(account))?.toLowerCase();
   return { account, email: email && (await hasVerifiedEmail(account, email)) ? email : undefined };
 }
 
 /** Promos are for new clients: nothing agreed before, and no project of theirs from before they engaged. `except`: the proposal being looked at. */
 async function isNew({ account, email }: { account?: string; email?: string }, since: Date, except?: string): Promise<boolean> {
-  const mine = [...(account ? [{ clerkUserId: account }, { clientId: account }] : []), ...(email ? [{ 'contact.email': email }] : [])];
+  // Starting another organization doesn't make someone a new client again.
+  const ids = account ? await accountsOf(await personOf(account)) : [];
+  const mine = [...(account ? [{ clerkUserId: { $in: ids } }, { clientId: { $in: ids } }] : []), ...(email ? [{ 'contact.email': email }] : [])];
   if (!mine.length) return false;
-  const ids = account ? [account] : [];
   if (email) for (const c of await Client.find({ email }).select('linkedTo').lean()) ids.push(`${LOCAL_PREFIX}${String(c._id)}`, ...(c.linkedTo ? [c.linkedTo] : []));
   const [agreed, worked] = await Promise.all([
     Quote.exists({ $or: mine, status: { $in: ['accepted', 'converted'] }, ...(except ? { _id: { $ne: except } } : {}) }),

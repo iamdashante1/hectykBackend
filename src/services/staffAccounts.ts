@@ -12,6 +12,7 @@ import { Retainer } from '../models/Retainer.js';
 import { Subscriber } from '../models/Subscriber.js';
 import { Invitation, Membership } from '../models/Team.js';
 import { Project } from '../models/Work.js';
+import { accountsOf, personOf } from './orgs.js';
 
 /**
  * Admin and team accounts are never clients: no projects, invoices or proposals, no client teams, no client newsletter.
@@ -22,7 +23,7 @@ export const isStaffRole = (meta: unknown) => { const r = (meta as { role?: unkn
 async function isStaffAccount(who: { id?: string; email?: string }): Promise<boolean> {
   if (!clerkConfigured) return false;
   try {
-    if (who.id && !isLocalClient(who.id) && isStaffRole((await clerkClient.users.getUser(who.id)).publicMetadata)) return true;
+    if (who.id && !isLocalClient(who.id) && isStaffRole((await clerkClient.users.getUser(await personOf(who.id))).publicMetadata)) return true;
     if (who.email) return (await clerkClient.users.getUserList({ emailAddress: [who.email.toLowerCase()], limit: 1 })).data.some((u) => isStaffRole(u.publicMetadata));
   } catch { /* Clerk unreachable, or no such account: billing a real client shouldn't stop for that */ }
   return false;
@@ -48,9 +49,10 @@ export const clientsOnly: RequestHandler = (req: Request, _res, next) =>
 
 /** Whether an account has client records, or people on its team. Those have to stay with a client. */
 export async function hasClientWork(id: string): Promise<boolean> {
+  const mine = { $in: await accountsOf(id) }; // any organization they started too
   const found = await Promise.all([
-    Project.exists({ clerkUserId: id }), Invoice.exists({ clerkUserId: id }), Quote.exists({ $or: [{ clerkUserId: id }, { clientId: id }] }),
-    Retainer.exists({ clientId: id }), Contract.exists({ clientId: id }), Membership.exists({ ownerId: id }),
+    Project.exists({ clerkUserId: mine }), Invoice.exists({ clerkUserId: mine }), Quote.exists({ $or: [{ clerkUserId: mine }, { clientId: mine }] }),
+    Retainer.exists({ clientId: mine }), Contract.exists({ clientId: mine }), Membership.exists({ ownerId: mine }),
   ]);
   return found.some(Boolean);
 }
@@ -62,7 +64,7 @@ export const stopStaffAlerts = (id: string) => DeviceToken.deleteMany({ clerkUse
 export async function stopBeingClient(id: string, email?: string) {
   await Promise.all([
     Closure.deleteOne({ clerkUserId: id, state: 'scheduled' }), // a staff login isn't deleted by what they asked for as a client
-    Membership.deleteMany({ memberId: id }), Invitation.deleteMany({ $or: [{ ownerId: id }, ...(email ? [{ email: email.toLowerCase() }] : [])] }),
+    Membership.deleteMany({ memberId: id }), Invitation.deleteMany({ $or: [{ ownerId: { $in: await accountsOf(id) } }, ...(email ? [{ email: email.toLowerCase() }] : [])] }),
     Subscriber.deleteMany({ $or: [{ clerkUserId: id }, ...(email ? [{ email: email.toLowerCase() }] : [])] }),
   ]);
 }

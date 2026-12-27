@@ -439,13 +439,13 @@ describe('teams', () => {
     expect(ok.status).toBe(201);
     expect(ok.body.data.email).toBe('sam@example.com');
     expect((await request(app).post('/api/team/invites').set(owner).send({ email: 'sam@example.com' })).status).toBe(409);
-    for (let i = 0; i < 8; i++) await request(app).post('/api/team/invites').set(owner).send({ email: `p${i}@example.com` });
+    for (let i = 0; i < 23; i++) await request(app).post('/api/team/invites').set(owner).send({ email: `p${i}@example.com` });
     expect((await request(app).post('/api/team/invites').set(owner).send({ email: 'one-too-many@example.com' })).body.error.code).toBe('seats_full');
     const list = await request(app).get('/api/team').set(owner);
-    expect(list.body.data.invites).toHaveLength(9);
-    expect(list.body.data.seats).toEqual({ used: 1, max: 10, held: 9 });
+    expect(list.body.data.invites).toHaveLength(24);
+    expect(list.body.data.seats).toEqual({ used: 1, max: 25, held: 24 });
     await request(app).delete(`/api/team/invites/${ok.body.data._id}`).set(owner).expect(204);
-  });
+  }, 20_000); // fills all 25 seats
   it('removes members and lets a member leave', async () => {
     await Membership.create({ ownerId: 'user_owner', memberId: 'user_member', email: 'member@example.com' });
     expect((await request(app).get('/api/team').set(member)).body.data.members).toHaveLength(1);
@@ -489,7 +489,7 @@ describe('accepting an invitation', () => {
     const me = (await request(app).get('/api/me').set({ 'x-test-user': 'user_joiner' })).body.data;
     // Signing in no longer joins: it offers the invitation.
     expect(me).toEqual(expect.objectContaining({ orgRole: 'owner', ownerId: 'user_joiner', invoices: true }));
-    expect(me.invitation).toEqual(expect.objectContaining({ id: inv._id, organization: 'user_host', blocked: false }));
+    expect(me.invitation).toEqual(expect.objectContaining({ id: inv._id, organization: 'user_host', role: 'member' }));
     expect(await Membership.countDocuments({ memberId: 'user_joiner' })).toBe(0);
     // Someone else can't use the id.
     expect((await request(app).post(`/api/team/invites/${inv._id}/accept`).set({ 'x-test-user': 'user_stranger' })).status).toBe(404);
@@ -504,22 +504,17 @@ describe('accepting an invitation', () => {
     expect((await request(app).get('/api/me').set({ 'x-test-user': 'user_nope' })).body.data.invitation).toBeUndefined();
     const team = (await request(app).get('/api/team').set(host)).body.data;
     expect(team.invites.map((i: any) => i.state)).toEqual(['declined']);
-    expect(team.seats).toEqual({ used: 2, max: 10, held: 0 });
+    expect(team.seats).toEqual({ used: 2, max: 25, held: 0 });
   });
 
-  it('never moves someone who has their own work, and tells both sides', async () => {
-    await request(app).post('/api/team/invites').set(host).send({ email: 'user_busy@example.com' }).expect(201);
+  it('someone with their own work keeps it and joins as well', async () => {
+    const inv = (await request(app).post('/api/team/invites').set(host).send({ email: 'user_busy@example.com' }).expect(201)).body.data;
     await request(app).post('/api/projects').set(staff).send({ clerkUserId: 'user_busy', name: 'Busy own site' });
-    const inv = (await request(app).get('/api/me').set({ 'x-test-user': 'user_busy' })).body.data.invitation;
-    expect(inv.blocked).toBe(true);
-    expect((await request(app).post(`/api/team/invites/${inv.id}/accept`).set({ 'x-test-user': 'user_busy' })).body.error.code).toBe('has_own_work');
-    const { Notification } = await import('../models/Desk.js');
-    expect(await Notification.exists({ clerkUserId: 'user_host', title: /can’t join/ })).toBeTruthy();
-    await request(app).post(`/api/team/invites/${inv.id}/decline`).set({ 'x-test-user': 'user_busy' }).expect(204);
-    expect((await request(app).get('/api/me').set({ 'x-test-user': 'user_busy' })).body.data.invitation).toBeUndefined();
-    const team = (await request(app).get('/api/team').set(host)).body.data;
-    expect(team.invites.find((i: any) => i.email === 'user_busy@example.com').state).toBe('blocked');
-    expect((await request(app).post(`/api/team/invites/${inv.id}/resend`).set(host)).body.error.code).toBe('has_own_work');
+    await request(app).post(`/api/team/invites/${inv._id}/accept`).set({ 'x-test-user': 'user_busy' }).expect(200);
+    expect(await Membership.countDocuments({ memberId: 'user_busy', ownerId: 'user_host' })).toBe(1);
+    const { Project } = await import('../models/Work.js');
+    expect(await Project.countDocuments({ clerkUserId: 'user_busy' })).toBe(1);
+    await Membership.deleteOne({ memberId: 'user_busy' });
   });
 
   it('expires invitations after 14 days and lets the owner resend them', async () => {

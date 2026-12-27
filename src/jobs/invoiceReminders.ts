@@ -24,14 +24,14 @@ export const invoiceReminders: Job = {
     ]);
     let sent = 0;
     for (const inv of soon) {
-      const data = { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`) };
+      const data = { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`, inv.clerkUserId) };
       const r = await notify({ to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'due-soon', dedupeKey: `due-soon-${inv.id}`, data });
       // Members with invoice access get their own copy (each once, by their own dedupe key).
       await emailTeam({ ownerId: inv.clerkUserId, template: 'due-soon', dedupeKey: `due-soon-${inv.id}`, data, billing: true, alreadySent: [inv.clientEmail] });
       if (r.status === 'accepted') sent++;
     }
     for (const inv of late) {
-      const data = { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`) };
+      const data = { invoice_number: inv.number, due_date: day(inv.dueDate!), balance: money(inv.total, inv.currency), dashboard_url: portalLink(`/invoices/${inv.id}`, inv.clerkUserId) };
       const r = await notify({ to: inv.clientEmail, recipientId: inv.clerkUserId, template: 'overdue', dedupeKey: `overdue-${inv.id}`, data });
       await emailTeam({ ownerId: inv.clerkUserId, template: 'overdue', dedupeKey: `overdue-${inv.id}`, data, billing: true, alreadySent: [inv.clientEmail] });
       if (r.status === 'accepted') {

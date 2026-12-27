@@ -42,7 +42,7 @@ const answerBody = z.discriminatedUnion('decision', [
 export async function clientsProject(req: Request) {
   const p = await Project.findOne({ _id: idParam(req), clerkUserId: ownerOf(req), status: { $ne: 'pitch' }, removedAt: null });
   if (!p || isStaff(req) || !canSeeProject(req, p.id)) throw notFound('Project');
-  if (req.principal!.orgRole === 'member' && !req.principal!.teamAdmin) throw forbidden('Only the account owner or a team admin can do this');
+  if (req.principal!.orgRole === 'member' && !req.principal!.teamAdmin) throw forbidden('Only the organization’s owner or an admin can do this');
   return p;
 }
 export const shown = <T extends { code?: string | null }>(p: T) => { p.code = undefined; return p; }; // the ID is for staff to pass on
@@ -57,7 +57,7 @@ async function tellClient(p: { id: string; clerkUserId: string }, note: { title:
 
 /** The same people, by email. */
 async function emailClient(p: { id: string; name: string; clerkUserId: string }, template: 'project-request' | 'project-cancelled', key: string, data: Record<string, string>) {
-  const mail = { template, dedupeKey: key, data: { project_name: p.name, project_url: portalLink(`/projects/${p.id}`), ...data } };
+  const mail = { template, dedupeKey: key, data: { project_name: p.name, project_url: portalLink(`/projects/${p.id}`, p.clerkUserId), ...data } };
   const to = await contactEmail(p.clerkUserId);
   if (to) await notify({ to, recipientId: p.clerkUserId, ...mail });
   await emailTeam({ ownerId: p.clerkUserId, ...mail, projectId: p.id, alreadySent: [to] });

@@ -6,6 +6,7 @@ import { Testimonial, type TestimonialDoc } from '../models/Testimonial.js';
 import { Onboarding, Project } from '../models/Work.js';
 import { decisionBody, statusQuery, testimonialBody } from '../schemas/testimonials.js';
 import { describeUsers } from '../services/identity.js';
+import { savedName } from '../services/orgs.js';
 import { notifyStaff, pushNotification } from '../services/push.js';
 
 /** Handlers for routes/testimonials.ts: clients leave a review, staff publish it or not, the website shows the published ones. */
@@ -33,14 +34,14 @@ export const getMine: RequestHandler = async (req, res, next) => {
     if (isStaff(req)) throw forbidden('Reviews come from clients');
     const account = ownerOf(req), me = req.principal!.clerkUserId;
     const [t, client, people, onb] = await Promise.all([Testimonial.findOne({ clerkUserId: account }), isClient(account), describeUsers([me]), Onboarding.findOne({ clerkUserId: account }).select('answers').lean()]);
-    const org = (onb?.answers as Record<string, string> | undefined)?.org ?? '';
-    res.json({ data: { mayWrite: mayWrite(req), isClient: client || !!t, testimonial: mine(t), suggested: { name: people[me]?.name ?? '', role: people[me]?.jobTitle ?? '', company: people[me]?.company || org } } });
+    const org = (await savedName(account)) || (onb?.answers as Record<string, string> | undefined)?.org || '';
+    res.json({ data: { mayWrite: mayWrite(req), isClient: client || !!t, testimonial: mine(t), suggested: { name: people[me]?.name ?? '', role: people[me]?.jobTitle ?? '', company: org || people[me]?.company || '' } } });
   } catch (e) { next(e); }
 };
 
 export const putMine: RequestHandler = async (req, res, next) => {
   try {
-    if (!mayWrite(req)) throw forbidden('Only the account owner or a team admin can leave the review');
+    if (!mayWrite(req)) throw forbidden('Only the organization’s owner or an admin can leave the review');
     const { agree: _agree, ...b } = testimonialBody.parse(req.body);
     const account = ownerOf(req);
     // A review they already left stays theirs to change, even if their only project was cancelled since.
@@ -62,7 +63,7 @@ export const putMine: RequestHandler = async (req, res, next) => {
 /** They can take it back at any time, published or not. */
 export const deleteMine: RequestHandler = async (req, res, next) => {
   try {
-    if (!mayWrite(req)) throw forbidden('Only the account owner or a team admin can remove the review');
+    if (!mayWrite(req)) throw forbidden('Only the organization’s owner or an admin can remove the review');
     const account = ownerOf(req);
     // They have answered: taking the review back must not make the portal ask for another.
     if (await Testimonial.exists({ clerkUserId: account })) await Project.updateMany({ clerkUserId: account, reviewAsk: { $exists: true } }, { $set: { 'reviewAsk.closed': ASKS } }, { timestamps: false });
@@ -97,7 +98,7 @@ export const getAsk: RequestHandler = async (req, res, next) => {
 /** "Not now": counts for the whole account and every project due, so nobody is asked twice in a row. */
 export const closeAsk: RequestHandler = async (req, res, next) => {
   try {
-    if (!mayWrite(req)) throw forbidden('Only the account owner or a team admin can leave the review');
+    if (!mayWrite(req)) throw forbidden('Only the organization’s owner or an admin can leave the review');
     await Project.updateMany(due(ownerOf(req)), { $inc: { 'reviewAsk.closed': 1 }, $set: { 'reviewAsk.closedAt': new Date() } }, { timestamps: false });
     res.status(204).end();
   } catch (e) { next(e); }

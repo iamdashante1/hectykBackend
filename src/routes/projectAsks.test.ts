@@ -150,7 +150,8 @@ describe('asking to cancel, pause or resume', () => {
     expect((await answer(p, { decision: 'accept' }, id)).status).toBe(409);
     expect((await now(p)).status).toBe('build');
     await ask(p, 'cancel').expect(201);
-    const [t, a] = await Promise.all([takeBack(p), answer(p, { decision: 'accept' })]);
+    const again = String(((await now(p)).ask as unknown as { _id: unknown })._id); // read first: it is gone once taken back
+    const [t, a] = await Promise.all([takeBack(p), answer(p, { decision: 'accept' }, again)]);
     expect([t.status, a.status].filter((s) => s === 200)).toHaveLength(1);
     expect((await now(p)).status).toBe(a.status === 200 ? 'cancelled' : 'build');
   });
@@ -188,6 +189,24 @@ describe('asking to cancel, pause or resume', () => {
     await move(p, 'design').then((r) => expect(r.status).toBe(200));
     const again = await now(p);
     expect([again.status, again.cancelledAt, again.cancelReason, again.cancelledFrom, again.pausedFrom]).toEqual(['design', undefined, undefined, undefined, undefined]);
+  });
+
+  it('keeps a cancelled project as it ended, until it is opened again', async () => {
+    const p = await make('build', { milestones: [{ title: 'Design', done: true }] });
+    const d = await DeliveryItem.create({ clerkUserId: 'alice', quoteId: p.id, projectId: p.id, addonId: 'x', name: 'Blog', qty: 1, billing: 'one-time' });
+    const milestones = () => request(app).patch(`/api/projects/${p.id}`).set(staff).send({ milestones: [{ title: 'Design', done: false }] });
+    const addon = () => request(app).patch(`/api/delivery/${d.id}`).set(staff).send({ status: 'delivered' });
+    await request(app).post(`/api/projects/${p.id}/cancel`).set(staff).send({ reason: 'Asked by email' }).expect(200);
+    for (const r of [await milestones(), await addon()]) expect([r.status, r.body.error.code]).toEqual([409, 'cancelled']);
+    for (const status of ['launched', 'pitch', 'declined', 'requested']) expect((await move(p, status)).status).toBe(409);
+    expect((await now(p)).milestones[0]!.done).toBe(true); expect((await DeliveryItem.findById(d.id))!.status).not.toBe('delivered');
+    // What settling it needs still works.
+    await request(app).put(`/api/handover/${p.id}`).set(staff).send({ checklist: [], guides: [] }).expect(200);
+    await request(app).post('/api/tasks').set(staff).send({ title: 'Send the files', projectId: p.id }).expect(201);
+    expect((await move(p, 'build')).status).toBe(200);
+    expect((await milestones()).status).toBe(200); expect((await addon()).status).toBe(200);
+    const brief = await make('cancelled', { cancelledFrom: 'requested', cancelledAt: new Date() });
+    expect((await move(brief, 'requested')).status).toBe(200);
   });
 
   it('drops a request that a staff change made pointless', async () => {

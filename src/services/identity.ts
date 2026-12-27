@@ -3,15 +3,18 @@ import { env } from '../config/env.js';
 import { HttpError } from '../lib/errors.js';
 import { clerkConfigured } from '../middleware/auth.js';
 import { Closure } from '../models/Closure.js';
+import { Organization } from '../models/Team.js';
+import { isOrgId } from '../lib/links.js';
+import { personOf } from './orgs.js';
 
 /**
  * The address we email a signed-in client. It comes from Clerk, not from the request, so nobody can make us send
- * mail to an arbitrary address by signing in and typing one. Null when Clerk isn't configured or has no address.
+ * mail to an arbitrary address by signing in and typing one. An organization's id gives its owner's address. Null when Clerk isn't configured or has no address.
  */
 export async function getUserEmail(clerkUserId: string): Promise<string | null> {
   if (!clerkConfigured) return null;
   try {
-    const u = await clerkClient.users.getUser(clerkUserId);
+    const u = await clerkClient.users.getUser(await personOf(clerkUserId));
     const primary = u.emailAddresses.find((e) => e.id === u.primaryEmailAddressId) ?? u.emailAddresses[0];
     return primary?.emailAddress ?? null;
   } catch {
@@ -22,12 +25,12 @@ export async function getUserEmail(clerkUserId: string): Promise<string | null> 
 /** Whether the account has proved this address is theirs. Anything handed over because of an email must ask this first. */
 export async function hasVerifiedEmail(clerkUserId: string, email: string): Promise<boolean> {
   if (!clerkConfigured) return false;
-  const u = await clerkClient.users.getUser(clerkUserId);
+  const u = await clerkClient.users.getUser(await personOf(clerkUserId));
   return u.emailAddresses.some((e) => e.emailAddress.toLowerCase() === email.toLowerCase() && e.verification?.status === 'verified');
 }
 
 /** imageUrl, phone, jobTitle and company are only present when the person added them in Settings → Profile. */
-export interface UserSummary { id: string; name: string; email: string; imageUrl?: string; phone?: string; jobTitle?: string; company?: string }
+export interface UserSummary { id: string; name: string; email: string; imageUrl?: string; phone?: string; jobTitle?: string; company?: string; /** An organization someone started besides their own account: who owns it. */ owner?: { id: string; name: string } }
 /** The optional profile fields the portal saves on the user's own (user-editable) metadata: shown to staff, never trusted for access. */
 export const profileOf = (meta: unknown) => {
   const p = (meta as { profile?: Record<string, unknown> } | null)?.profile ?? {};
@@ -42,6 +45,15 @@ const summarise = (u: Awaited<ReturnType<typeof clerkClient.users.getUser>>): Us
 
 /** Names and emails for a set of account ids, so staff screens show people rather than ids. Empty when Clerk isn't configured. */
 export async function describeUsers(ids: string[]): Promise<Record<string, UserSummary>> {
+  const orgs = await Organization.find({ accountId: { $in: ids } }).select('accountId ownerPerson name').lean();
+  const extra = orgs.filter((o) => isOrgId(o.accountId));
+  const found = await describePeople([...ids.filter((id) => !isOrgId(id)), ...extra.map((o) => o.ownerPerson)]);
+  // An organization is reached through its owner, and is shown by its own name.
+  for (const o of extra) { const p = found[o.ownerPerson]; if (p) found[o.accountId] = { id: o.accountId, name: o.name || p.name, email: p.email, company: o.name ?? undefined, owner: { id: p.id, name: p.name } }; }
+  for (const o of orgs) { const p = found[o.accountId]; if (p && o.name) found[o.accountId] = { ...p, company: o.name }; }
+  return Object.fromEntries(ids.flatMap((id) => (found[id] ? [[id, found[id]]] : [])));
+}
+async function describePeople(ids: string[]): Promise<Record<string, UserSummary>> {
   const unique = [...new Set(ids)].slice(0, 100);
   if (!clerkConfigured || unique.length === 0) return {};
   try {
@@ -131,13 +143,13 @@ export async function findUserByEmail(email: string): Promise<{ id: string; role
  * Clerk merges metadata, so the role and anything else stored there are kept.
  */
 export async function setOnboarded(userId: string): Promise<void> {
-  if (!clerkConfigured) return;
+  if (!clerkConfigured || isOrgId(userId)) return; // about the person's own account only
   await clerkClient.users.updateUserMetadata(userId, { publicMetadata: { onboarded: true } });
 }
 
 /** True when the user's Clerk record says onboarding is done. Clerk unreachable: false (the database still decides). */
 export async function isOnboarded(userId: string): Promise<boolean> {
-  if (!clerkConfigured) return false;
+  if (!clerkConfigured || isOrgId(userId)) return false;
   try { return (await clerkClient.users.getUser(userId)).publicMetadata?.onboarded === true; } catch { return false; }
 }
 

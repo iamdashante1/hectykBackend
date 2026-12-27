@@ -14,7 +14,7 @@ export const projectRequestSchema = z.object({
   needs: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
   site: short(300), budget: short(80), timeline: short(80),
   deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
-  refs: short(2000),
+  refs: short(2000), upkeep: short(80),
   files: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
 });
 
@@ -23,6 +23,7 @@ export const milestones = z.array(z.object({ title: z.string().trim().min(1).max
 /** Staff add a project: new work, a pitch, or (launched) a website that was finished before it was added here. */
 export const projectCreateSchema = z.object({
   clerkUserId: z.string().min(1), name: z.string().trim().min(1).max(200), tierId: z.string().max(40).optional(), clientEmail: z.string().email().optional(),
+  upkeep: z.enum(['hectyk', 'client']).optional(),
   milestones: milestones.default([]), status: z.enum(['pitch', 'onboarding', 'launched']).default('onboarding'),
   // A day's slack: the phone's date can be ahead of the server's.
   website: z.object({ url: https, launchedAt: z.coerce.date().refine((d) => d.getTime() < Date.now() + 864e5, 'The launch date can’t be in the future').optional() }).optional(),

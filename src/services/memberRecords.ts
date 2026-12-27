@@ -5,7 +5,7 @@ import { Handover } from '../models/Handover.js';
 import { Invoice } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
 import { Retainer } from '../models/Retainer.js';
-import { Membership } from '../models/Team.js';
+import { Membership, Organization } from '../models/Team.js';
 import { DeliveryItem, Project } from '../models/Work.js';
 
 /**
@@ -17,6 +17,8 @@ export async function moveMemberRecords(save: boolean) {
   type Any = import('mongoose').Model<Record<string, unknown>>;
   const moves: { member: string; owner: string; quotes: number; projects: number; invoices: number; retainers: number; other: number }[] = [], before: string[] = [];
   for (const m of await Membership.find().lean()) {
+    // From before people could be in several organizations. Someone who is, or has their own, may have sent it for either: left alone.
+    if (await Organization.exists({ ownerPerson: m.memberId }) || await Membership.countDocuments({ memberId: m.memberId }) > 1) continue;
     const joined = (m as { createdAt?: Date }).createdAt ?? new Date(0), mine = { clerkUserId: m.memberId };
     // By their id on the work as well: a quote already moved on its own still leads to what was made from it.
     const all = await Quote.find({ clerkUserId: { $in: [m.memberId, m.ownerId] } }).select('number clerkUserId projectId invoiceId createdAt').lean();
