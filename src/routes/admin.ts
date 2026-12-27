@@ -11,6 +11,7 @@ import * as newsletter from '../controllers/newsletter.js';
 import * as testimonials from '../controllers/testimonials.js';
 import * as bans from '../controllers/bans.js';
 import * as legal from '../controllers/legal.js';
+import * as paymentDetails from '../controllers/paymentDetails.js';
 import * as offers from '../controllers/offers.js';
 import * as retainers from '../controllers/retainers.js';
 import { notForStaff } from '../services/staffAccounts.js';
@@ -82,6 +83,10 @@ adminRouter.get('/offers/for', offers.getOfferFor);
 adminRouter.post('/offers', requireRole('admin'), offers.postOffer);
 adminRouter.patch('/offers/:id', requireRole('admin'), offers.patchOffer);
 adminRouter.post('/offers/:id/end', requireRole('admin'), offers.endOffer);
+// The bank account clients pay into: admins only, even to look.
+adminRouter.get('/payment-details', requireRole('admin'), paymentDetails.getPaymentDetails);
+adminRouter.put('/payment-details', requireRole('admin'), paymentDetails.putPaymentDetails);
+adminRouter.delete('/payment-details', requireRole('admin'), paymentDetails.deletePaymentDetails);
 // Server flags (services/flags.ts): team members can see them, admins switch them.
 adminRouter.get('/flags', flags.getFlags);
 adminRouter.patch('/flags/:key', requireRole('admin'), flags.patchFlag);

@@ -212,7 +212,7 @@ describe('a payment marked by mistake', () => {
       const id = await issued(); await act(id, 'mark-paid').expect(200);
       await Promise.all([act(id, 'undo-paid'), act(id, 'mark-paid'), act(id, 'undo-paid')]);
       const paid = (await Invoice.findById(id))!.status === 'paid';
-      if (paid) expect(await Payment.countDocuments({ invoiceId: id })).toBe(1);
+      expect(paid ? await Payment.countDocuments({ invoiceId: id }) : 1).toBe(1);
     }
   });
 });
@@ -228,7 +228,7 @@ describe('a code by email', () => {
     expect((await ask().expect(201)).body.data.sentTo).toBe('a•••@example.com');
     const c = code(); expect(c).toMatch(/^\d{6}$/);
     expect(await err(close(c, 'wrong'))).toBe('wrong_password'); expect(await err(close(other(c)))).toBe('wrong_code');
-    await ask(bob).expect(201); const bobs = code(); if (bobs !== c) expect(await err(close(bobs))).toBe('wrong_code'); // somebody else's
+    await ask(bob).expect(201); const bobs = code(); expect(bobs === c ? 'wrong_code' : await err(close(bobs))).toBe('wrong_code'); // somebody else's
     expect((await close(`${c.slice(0, 3)} ${c.slice(3)}`)).status).toBe(201);
     expect(await Closure.countDocuments({ clerkUserId: 'alice' })).toBe(1); expect(JSON.stringify(await ConfirmCode.find())).not.toContain(c);
   });
@@ -237,7 +237,7 @@ describe('a code by email', () => {
     await Promise.all([1, 2, 3, 4, 5, 6, 7].map(() => spendCode('carl', 'close', other(c)).catch(() => {})));
     await expect(spendCode('carl', 'close', c)).rejects.toMatchObject({ code: 'code_expired' });
     await sendCode('carl', 'close'); const first = code(); await sendCode('carl', 'close'); const second = code();
-    if (first !== second) await expect(spendCode('carl', 'close', first)).rejects.toMatchObject({ code: 'wrong_code' });
+    await expect(spendCode('carl', 'close', first === second ? other(second) : first)).rejects.toMatchObject({ code: 'wrong_code' });
     await expect(spendCode('carl', 'transfer:x:y', second)).rejects.toMatchObject({ code: 'code_expired' }); // for something else
     const both = await Promise.allSettled([spendCode('carl', 'close', second), spendCode('carl', 'close', second)]); expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     await sendCode('carl', 'close'); await ConfirmCode.updateMany({}, { $set: { expiresAt: new Date(Date.now() - 1) } });

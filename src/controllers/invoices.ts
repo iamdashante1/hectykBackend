@@ -13,6 +13,7 @@ import { pushNotification } from '../services/push.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
 import { day, money, notify } from '../services/notify.js';
 import { keepPayment, sendReceipt, UNDO_MINUTES, undoableSince } from '../services/payments.js';
+import { payTo } from './paymentDetails.js';
 import { createSchema } from '../schemas/invoices.js';
 
 /** Handlers for routes/invoices.ts (wiring, paths and middleware live there). */
@@ -49,7 +50,13 @@ export const getPlans: RequestHandler = async (req, res, next) => {
 };
 
 export const getById: RequestHandler = async (req, res, next) => {
-  try { res.json({ data: await loadVisible(req) }); } catch (e) { next(e); }
+  try {
+    const inv = await loadVisible(req);
+    // Where to pay, for a client opening an invoice they owe. Nowhere else: not in the list, not once it's paid.
+    const owed = req.principal!.role === 'client' && inv.status === 'issued';
+    if (owed) res.set('Cache-Control', 'no-store');
+    res.json({ data: owed ? { ...inv.toObject(), payTo: await payTo() } : inv });
+  } catch (e) { next(e); }
 };
 
 // ---- staff only ----

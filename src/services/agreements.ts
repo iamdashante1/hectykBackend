@@ -4,6 +4,7 @@ import { dayIsOver } from '../lib/dates.js';
 import { Contract } from '../models/Admin.js';
 import { FileAsset } from '../models/FileAsset.js';
 import { Quote, type QuoteDoc } from '../models/Quote.js';
+import { paymentStages } from '../catalog/index.js';
 import { hashStoredFile } from './fileBytes.js';
 import { LEGAL } from './legal.js';
 import { day, notify } from './notify.js';
@@ -78,7 +79,7 @@ export function clientQuote(q: QuoteDoc, canAnswer: boolean) {
     // Only what was really sent to them can be accepted (not an old quote marked by hand).
     canAnswer: canAnswer && state === 'ready' && !!q.viewTokenHash,
     ...(v ? { version: {
-      n: v.n, lines: v.lines.map(line), discount: v.discount, discountLabel: v.discount ? discountLabel(v) : undefined, oneTimeTotal: v.oneTimeTotal, monthlyTotal: v.monthlyTotal, upkeep: v.upkeep ?? undefined,
+      n: v.n, lines: v.lines.map(line), discount: v.discount, discountLabel: v.discount ? discountLabel(v) : undefined, oneTimeTotal: v.oneTimeTotal, monthlyTotal: v.monthlyTotal, payments: paymentStages(v.oneTimeTotal).map(({ name, when, percent, amount }) => ({ name, when, percent, amount })), upkeep: v.upkeep ?? undefined,
       notes: v.notes ?? undefined, validUntil: v.validUntil ?? undefined, sentAt: v.sentAt ?? undefined,
     } } : {}),
     // Once we start on it the stored lines are our draft, so what they asked for is shown only until then.

@@ -21,6 +21,9 @@ const invoiceSchema = new Schema(
     paidAt: Date,
     receiptDue: Date, // until then "paid" can be undone; then the client gets their receipt (services/payments.ts)
     refundedAt: Date,
+    // One of the payments a proposal is billed in (catalog/index.ts, paymentStages). Drafted when it becomes a project.
+    quoteId: { type: Schema.Types.ObjectId, ref: 'Quote' },
+    stage: String,
     // Drafted by the retainer job (models/Retainer.ts): which retainer and month. One invoice per retainer per month.
     retainerId: String,
     period: String,
@@ -29,6 +32,7 @@ const invoiceSchema = new Schema(
   { timestamps: true, optimisticConcurrency: true },
 );
 
+invoiceSchema.index({ quoteId: 1 }, { sparse: true });
 invoiceSchema.index({ clerkUserId: 1, createdAt: -1 }); // a client's invoices
 invoiceSchema.index({ retainerId: 1, period: 1 }, { unique: true, partialFilterExpression: { retainerId: { $type: 'string' } } });
 invoiceSchema.index({ receiptDue: 1 }, { sparse: true }); // jobs/paymentReceipts.ts

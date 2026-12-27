@@ -23,7 +23,7 @@ export function tierFloor(a: Answers): { tierId: string; reasons: string[] } {
   // Essential is for the smallest sites: a few pages, nothing connected, no extra languages.
   if (a.pages > pageCap.lite) need('starter', `${a.pages} pages is more than Essential can take (${lite} included, up to 1 more).`);
   if (a.integrations > 0) need('starter', 'Connecting another service needs Pure or above.');
-  if (a.languages > 1) need('growth', 'More than one language needs the Momentum tier or above.');
+  if (a.languages > 1) need('growth', 'More than one language needs the Momentum package or a bigger one.');
   if (a.pages > pageCap.starter) need('growth', `${a.pages} pages is more than Pure can take (${starter} included, up to 2 more).`);
   if (a.pages > pageCap.growth) need('signature', `${a.pages} pages is more than Momentum can take (${growth} included, up to 6 more).`);
   if (a.pages > 30 || a.multiSite) need('custom', a.multiSite ? 'Several sites are scoped together as a custom project.' : 'A site of this size is scoped as a custom project.');

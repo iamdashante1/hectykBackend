@@ -53,6 +53,67 @@ async function issuedInvoice() {
 /** As if the ten minutes for undoing it were over. */
 const later = (id: string) => Invoice.updateOne({ _id: id }, { $set: { receiptDue: new Date(Date.now() - 1), paidAt: new Date(Date.now() - 11 * 60_000) } });
 
+const people = vi.hoisted(() => ({ staff: [{ id: 'staff_1', role: 'admin' }, { id: 'staff_2', role: 'admin' }, { id: 'tina', role: 'team' }, { id: 'new', role: 'admin', pending: true }], down: false }));
+vi.mock('../services/identity.js', async (real) => ({ ...(await real<object>()), listStaff: async () => { if (people.down) throw new Error('clerk'); return people.staff; } }));
+
+describe('where clients pay', () => {
+  const bank = { bank: 'Test Bank', branch: 'Half Way Tree', accountName: 'Hectyk Test', accountNumber: '000 123 4567', accountType: 'Savings' };
+  const url = '/api/staff/payment-details';
+  const see = async (id: string, who: Record<string, string> = alice) => (await request(app).get(`/api/invoices/${id}`).set(who)).body.data;
+
+  it('only admins can look at it or change it', async () => {
+    for (const who of [team, alice]) {
+      await request(app).get(url).set(who).expect(403);
+      await request(app).put(url).set(who).send(bank).expect(403);
+      await request(app).delete(url).set(who).expect(403);
+    }
+    await request(app).get(url).expect(401);
+    expect((await request(app).get(url).set(staff).expect(200)).body.data).toBeNull();
+  });
+
+  it('shows on an invoice they owe, and nowhere else', async () => {
+    const id = await issuedInvoice();
+    expect((await see(id)).payTo).toBeNull(); // nothing set yet: the portal says we'll send them
+    await request(app).put(url).set(staff).send(bank).expect(200);
+    const one = await request(app).get(`/api/invoices/${id}`).set(alice).expect(200);
+    expect(one.body.data.payTo).toEqual(bank);
+    expect(one.headers['cache-control']).toBe('no-store');
+    expect(one.body.data).toMatchObject({ _id: id, total: 6500000, lineItems: [{ description: 'Design' }] });
+    await request(app).get(`/api/invoices/${id}`).set({ 'x-test-user': 'user_bob' }).expect(404);
+    for (const who of [staff, team]) expect(await see(id, who)).not.toHaveProperty('payTo');
+    for (const path of ['/api/invoices', '/api/flags', '/api/catalog']) expect((await request(app).get(path).set(alice)).text).not.toContain('123 4567');
+    await request(app).post(`/api/invoices/${id}/mark-paid`).set(staff).expect(200);
+    expect(await see(id)).not.toHaveProperty('payTo');
+    const cancelled = await issuedInvoice();
+    await request(app).post(`/api/invoices/${cancelled}/void`).set(staff).expect(200);
+    expect(await see(cancelled)).not.toHaveProperty('payTo');
+  });
+
+  it('a change is on the record and told to the other admins, with only the last four digits', async () => {
+    const { AuditEvent } = await import('../models/Admin.js'), { Notification } = await import('../models/Desk.js');
+    await AuditEvent.deleteMany({ entityId: 'bank' }); await Notification.deleteMany({ url: '/(app)/bank' });
+    await request(app).put(url).set(staff).send({ ...bank, branch: undefined, accountNumber: '9876-54321' }).expect(200);
+    await request(app).put(url).set(staff).send({ ...bank, branch: undefined, accountNumber: '9876-54321' }).expect(200); // the same again: nothing changed
+    expect((await request(app).get(url).set(staff)).body.data).not.toHaveProperty('branch');
+    const log = await AuditEvent.find({ entityId: 'bank' }), told = await Notification.find({ url: '/(app)/bank' });
+    expect(log).toHaveLength(1); expect(told.map((n) => n.clerkUserId)).toEqual(['staff_2']);
+    for (const said of [log[0]!.summary, told[0]!.body]) { expect(said).toContain('ending 4321'); expect(said).not.toContain('9876'); }
+  });
+
+  it('refuses a number that isn’t one, and changes nothing when the other admins can’t be told', async () => {
+    for (const wrong of [{ accountNumber: 'abc123' }, { accountNumber: '' }, { bank: ' ' }, { accountType: 'Other' }, { extra: 1 }]) await request(app).put(url).set(staff).send({ ...bank, ...wrong }).expect(422);
+    people.down = true;
+    try { expect((await request(app).put(url).set(staff).send(bank)).status).toBeGreaterThanOrEqual(500); } finally { people.down = false; }
+    expect((await request(app).get(url).set(staff)).body.data.accountNumber).toBe('9876-54321');
+  });
+
+  it('can be taken off every invoice at once', async () => {
+    const id = await issuedInvoice();
+    await request(app).delete(url).set(staff).expect(204);
+    expect((await see(id)).payTo).toBeNull();
+  });
+});
+
 describe('bank transfer payments', () => {
   it('only an admin records a bank transfer, and only once', async () => {
     const id = await issuedInvoice();

@@ -190,7 +190,7 @@ describe('proposals', () => {
     expect((await holds())[0]!.quoteId).toBe(q._id); expect(await mine()).toBeNull();
     await request(app).post(`/api/quotes/${q._id}/convert`).set(staff).send({ projectName: 'Site' }).expect(201);
     const { Invoice } = await import('../models/Invoice.js');
-    expect((await Invoice.findOne())!.lineItems[0]!.description).toContain('less $5,000 Launch offer');
+    expect((await Invoice.find({ quoteId: q._id })).reduce((s, i) => s + i.total, 0)).toBe(25000 * 100); // the offer is off the price they pay
   });
 
   it('refuse one that isn’t theirs, isn’t a set price, or is on top of another discount', async () => {

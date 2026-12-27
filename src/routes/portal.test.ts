@@ -109,7 +109,7 @@ describe('quotes', () => {
     // Invoices hold minor units: 55,000 + 3,000 + 5,000 JMD = 6,300,000. Recurring is not invoiced.
     await request(app).post(`/api/invoices/${ok.body.data.invoiceId}/issue`).set(staff);
     const inv = await request(app).get(`/api/invoices/${ok.body.data.invoiceId}`).set(alice);
-    expect(inv.body.data.total).toBe(6_300_000);
+    expect(inv.body.data.total).toBe(6_300_000 * 0.05); // the deposit
     expect(inv.body.data.status).toBe('issued');
   });
   it('stores a configurator quote with its answers, honours included allowances, and never double-submits', async () => {

@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
-import { catalog, priceQuote } from '../catalog/index.js';
+import { catalog, paymentStages, priceQuote } from '../catalog/index.js';
 import { checkFit, quoteTriggers } from '../catalog/recommend.js';
 import { dayIsOver } from '../lib/dates.js';
 import { HttpError, notFound, unauthorized } from '../lib/errors.js';
@@ -169,18 +169,23 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     // The version the client accepted (old quotes without versions: their own lines).
     const v = versionsOf(existing).find((x) => x.n === existing.acceptedVersion) ?? currentOf(existing);
     const contact = existing.contact!, billedTo = (await savedName(owner)) ?? contact.name; // the organization, once it has given itself a name
-    const lineItems = invoiceLines(v.lines.filter((l) => l.billing === 'one-time'), v.discount, v.offer?.name ?? 'discount');
+    const stages = paymentStages(v.oneTimeTotal);
     // Nothing one-time to pay (monthly only, or all of it discounted): the project starts without an invoice.
     // Everything that can be refused has been: from here the status is what stops a second conversion.
     const q = await Quote.findOneAndUpdate({ _id: id, status: 'accepted' }, { $set: { status: 'converted', ...(existing.clerkUserId ? { clerkUserId: owner } : {}) }, $inc: { __v: 1 } }, { returnDocument: 'after' });
     if (!q) throw refused;
     const undo: (() => Promise<unknown>)[] = [() => Quote.updateOne({ _id: id }, { $set: { status: 'accepted' }, $unset: { invoiceId: 1, projectId: 1 }, $inc: { __v: 1 } })];
     try {
-      const invoice = !lineItems.length ? null : await Invoice.create({
-        number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: billedTo, clientEmail: contact.email, currency: q.currency,
-        lineItems, total: lineItems.reduce((s, l) => s + l.unitAmount, 0), status: 'draft', dueDate: new Date(Date.now() + b.dueDays * 864e5),
-      });
-      if (invoice) undo.push(() => invoice.deleteOne());
+      // One draft for each payment (deposit, design, final). Staff send each when its stage is reached: the first carries the due date
+      // chosen now, the others get theirs when they're sent.
+      undo.push(() => Invoice.deleteMany({ quoteId: q._id, status: 'draft' }));
+      const invoices = [];
+      for (const [i, s] of stages.entries()) invoices.push(await Invoice.create({
+        number: formatRef('HX', await nextSeq('invoice')), clerkUserId: owner, clientName: billedTo, clientEmail: contact.email, currency: q.currency, quoteId: q._id, stage: s.id,
+        lineItems: [{ description: `${s.name}: ${s.percent}% of ${jmd(v.oneTimeTotal)} for ${b.projectName} (proposal ${q.number})`, quantity: 1, unitAmount: s.amount * 100 }],
+        total: s.amount * 100, status: 'draft', ...(i ? {} : { dueDate: new Date(Date.now() + b.dueDays * 864e5) }),
+      }));
+      const invoice = invoices[0];
       const project = await Project.create({ clerkUserId: owner, name: b.projectName, tierId: q.tierId, upkeep: v.upkeep ?? undefined, quoteId: q._id });
       undo.push(() => project.deleteOne(), () => DeliveryItem.deleteMany({ projectId: project._id }));
       const addons = v.lines.filter((l) => l.kind === 'addon');
@@ -198,8 +203,8 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
       const retainer = monthly.length
         ? await Retainer.create({ clientId: owner, clientName: billedTo, clientEmail: contact.email, title: `${b.projectName}: monthly`, projectId: project.id, quoteId: q.id, lines: monthly, currency: q.currency, dayOfMonth: Math.min(new Date().getUTCDate(), 28), status: 'paused' })
         : null;
-      await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" ${invoice ? `and draft ${invoice.number}` : 'with nothing to invoice'}${retainer ? ' (+ paused retainer)' : ''}`);
-      res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice?.id ?? null, projectId: project.id, deliveryItems: addons.length, retainerId: retainer?.id ?? null } });
+      await audit(req, 'quote.convert', q.id, `${q.number} converted to project "${project.name}" ${invoices.length ? `and ${invoices.length === 1 ? 'draft' : 'drafts'} ${invoices.map((x) => x.number).join(', ')}` : 'with nothing to invoice'}${retainer ? ' (+ paused retainer)' : ''}`);
+      res.status(201).json({ data: { quoteId: q.id, invoiceId: invoice?.id ?? null, invoiceIds: invoices.map((x) => x.id), projectId: project.id, deliveryItems: addons.length, retainerId: retainer?.id ?? null } });
     } catch (e) {
       // Cut off part-way: take back what was made, so it can be converted again.
       for (const step of undo.reverse()) await step().catch((x) => logger.error({ source: 'quote-convert', message: x instanceof Error ? x.message : String(x) }));
@@ -207,20 +212,3 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
     }
   } catch (e) { next(e); }
 };
-
-/**
- * One-time proposal lines as invoice lines in minor units. Invoice lines can't be negative, so a discount is taken off the
- * lines in order and each line it touches says so; the total still equals the accepted one-time total.
- */
-export function invoiceLines(lines: { name: string; qty: number; lineTotal: number }[], discount: number, label = 'discount') {
-  let left = discount;
-  const out: { description: string; quantity: number; unitAmount: number }[] = [];
-  for (const l of lines) {
-    const off = Math.min(left, l.lineTotal);
-    left -= off;
-    const name = l.qty > 1 ? `${l.name} × ${l.qty}` : l.name;
-    if (off > 0 && off === l.lineTotal) continue; // fully covered by the discount: nothing to bill for it
-    out.push({ description: off ? `${name} (less ${jmd(off)} ${label})` : name, quantity: 1, unitAmount: (l.lineTotal - off) * 100 });
-  }
-  return out;
-}

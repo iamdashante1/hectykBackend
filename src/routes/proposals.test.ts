@@ -174,16 +174,23 @@ describe('proposal builder', () => {
     expect((await Quote.findById(id))!.acceptance?.termsVersion).toBe(legalJson.version);
   });
 
-  it('converts the accepted version: custom lines and the discount reach the invoice', async () => {
+  it('converts the accepted version: custom lines and the discount reach the invoices', async () => {
     const id = (await create({ discount: 31000 })).body.data._id; // more than the tier line: spills onto the next line
     const path = pathOf((await send(id)).body.data.viewUrl);
     await accept(path);
     const r = await request(app).post(`/api/quotes/${id}/convert`).set(staff).send({ projectName: 'Coastline site' });
     expect(r.status).toBe(201);
     const inv = (await request(app).get(`/api/invoices/${r.body.data.invoiceId}`).set(staff)).body.data;
-    expect(inv.total).toBe(22000 * 100); // 30,000 + 3,000 + 20,000 − 31,000
-    expect(inv.clerkUserId).toBe('user_alice');
-    expect(inv.lineItems.map((l: { description: string }) => l.description)).toEqual(['Additional page × 2 (less $1,000 discount)', 'Booking engine integration']);
+    // 30,000 + 3,000 + 20,000 − 31,000 = 22,000, in the three payments the website and the Terms promise.
+    expect(inv).toMatchObject({ clerkUserId: 'user_alice', stage: 'deposit', status: 'draft', total: 1100 * 100 });
+    expect(inv.lineItems[0].description).toMatch(/^Deposit: 5% of \$22,000 for Coastline site \(proposal /);
+    const { Invoice } = await import('../models/Invoice.js');
+    const all = await Invoice.find({ quoteId: id }).sort({ number: 1 });
+    expect(all.map((i) => [i.stage, i.total, i.status, !!i.dueDate])).toEqual([['deposit', 110000, 'draft', true], ['design', 220000, 'draft', false], ['final', 1870000, 'draft', false]]);
+    expect(r.body.data.invoiceIds).toEqual(all.map((i) => i.id));
+    // A later payment gets its due date on the day it's sent.
+    const sent = (await request(app).post(`/api/invoices/${all[1]!.id}/issue`).set(staff).expect(200)).body.data;
+    expect(new Date(sent.dueDate).getTime()).toBeGreaterThan(Date.now() + 13 * 864e5);
   });
 
   it('marking accepted by hand records the version that was sent', async () => {
@@ -258,6 +265,17 @@ describe('converting safely', () => {
     const id = await accepted({ discount: 53000 });
     expect((await convert(id)).body.data).toMatchObject({ invoiceId: null });
     expect((await Quote.findById(id))!.status).toBe('converted');
+  });
+
+  it('says the three payments before they accept, adding up to the total', async () => {
+    const { paymentStages } = await import('../catalog/index.js');
+    for (const n of [1, 9, 33, 15001, 22999, 130000]) expect(paymentStages(n).reduce((s, p) => s + p.amount, 0)).toBe(n);
+    expect(paymentStages(0)).toEqual([]);
+    const id = (await create({ discount: 31000 })).body.data._id;
+    const path = pathOf((await send(id)).body.data.viewUrl);
+    expect((await request(app).get(path)).text).toContain('Deposit $1,100 to begin, design payment $2,200 once you approve the design and final payment $18,700 before launch.');
+    const { clientQuote } = await import('../services/agreements.js');
+    expect(clientQuote((await Quote.findById(id))!, true).version!.payments.map((p) => p.amount)).toEqual([1100, 2200, 18700]);
   });
 
   it('takes everything back when a later step fails, and then works', async () => {

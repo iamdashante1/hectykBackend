@@ -29,7 +29,7 @@ export async function moveMemberRecords(save: boolean) {
     const work: [keyof (typeof moves)[number], unknown, Record<string, unknown>, 'clerkUserId' | 'clientId'][] = [
       // The quote last, so a run cut off part-way still finds the rest.
       ['projects', Project, { ...mine, _id: { $in: projectIds } }, 'clerkUserId'],
-      ['invoices', Invoice, { ...mine, $or: [{ _id: { $in: quotes.flatMap((q) => (q.invoiceId ? [q.invoiceId] : [])) } }, { retainerId: { $in: retainers } }] }, 'clerkUserId'],
+      ['invoices', Invoice, { ...mine, $or: [{ _id: { $in: quotes.flatMap((q) => (q.invoiceId ? [q.invoiceId] : [])) } }, { quoteId: { $in: ids } }, { retainerId: { $in: retainers } }] }, 'clerkUserId'],
       ['retainers', Retainer, { clientId: m.memberId, quoteId: { $in: ids } }, 'clientId'],
       ['other', DeliveryItem, { ...mine, quoteId: { $in: ids } }, 'clerkUserId'],
       ...([Handover, FileAsset, Approval].map((M) => ['other', M, { ...mine, projectId: { $in: projectIds } }, 'clerkUserId'])) as [keyof (typeof moves)[number], unknown, Record<string, unknown>, 'clerkUserId'][],

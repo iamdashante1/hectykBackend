@@ -1,7 +1,7 @@
 import { HttpError } from '../lib/errors.js';
 import raw from './catalog.json' with { type: 'json' };
 
-export interface Tier { id: string; name: string; price: number | null; pages: number | null; blurb: string }
+export interface Tier { id: string; name: string; price: number | null; pages: number | null; /** What the name means, beside it. */ plain: string; blurb: string }
 /** Recurring after-launch support. Shown to clients and recorded on a quote, but never added to an estimate total. */
 export interface CarePlan { id: string; name: string; desc: string; includes: string[]; fromMonthly: number }
 export type Availability = 'paid' | 'quote' | 'unavailable';
@@ -24,7 +24,19 @@ export interface Addon {
   /** Shown to the client when this option is unavailable or needs a quote. */
   reason?: string;
 }
-export const catalog = raw as { version: number; currency: 'JMD'; tiers: Tier[]; growthModules: { id: string; name: string }[]; carePlans: CarePlan[]; addons: Addon[] };
+/** A stage of paying for a project. The website and the Terms state the same percentages. */
+export interface PaymentStage { id: string; name: string; when: string; percent: number }
+export const catalog = raw as { version: number; currency: 'JMD'; payments: PaymentStage[]; tiers: Tier[]; growthModules: { id: string; name: string }[]; carePlans: CarePlan[]; addons: Addon[] };
+
+/** A project's price in the payments it is made in. Whole dollars; the last takes the rounding, so they always add up to the price. */
+export function paymentStages(total: number): (PaymentStage & { amount: number })[] {
+  let left = total;
+  return catalog.payments.map((p, i, all) => {
+    const amount = i === all.length - 1 ? left : Math.round((total * p.percent) / 100);
+    left -= amount;
+    return { ...p, amount };
+  }).filter((p) => p.amount > 0);
+}
 
 const TIER_ORDER = ['lite', 'starter', 'growth', 'signature'];
 const nextTier = (id: string) => TIER_ORDER[TIER_ORDER.indexOf(id) + 1];
@@ -58,7 +70,7 @@ export interface PriceContext { growthModule?: string; /** A custom project desc
  */
 export function evaluate(tierId: string, items: { id: string; qty: number }[], ctx: PriceContext = {}): Evaluation {
   const tier = catalog.tiers.find((t) => t.id === tierId);
-  if (!tier) throw new HttpError(422, 'invalid_tier', 'Unknown tier');
+  if (!tier) throw new HttpError(422, 'invalid_tier', 'Unknown package');
   const seen = new Set<string>();
   const lines: QuoteLine[] = [];
   const included: Evaluation['included'] = [];
@@ -88,7 +100,7 @@ export function evaluate(tierId: string, items: { id: string; qty: number }[], c
     const lim = tier.id === 'custom' ? undefined : a.limits?.[tier.id];
     if (lim && qty > lim.max) {
       if (lim.over === 'upgrade') {
-        issues.push({ code: 'tier_limit', id: a.id, message: lim.max === 0 ? `${a.name} is not part of ${tier.name}. Choose a higher tier to add it.` : `${tier.name} includes up to ${lim.max} for ${a.name.toLowerCase()}. For more, choose a higher tier.`, suggestTier: nextTier(tier.id) });
+        issues.push({ code: 'tier_limit', id: a.id, message: lim.max === 0 ? `${a.name} is not part of ${tier.name}. Choose a bigger package to add it.` : `${tier.name} includes up to ${lim.max} for ${a.name.toLowerCase()}. For more, choose a higher tier.`, suggestTier: nextTier(tier.id) });
         continue;
       }
       needsQuote.push({ id: a.id, name: a.name, qty: qty - lim.max, reason: a.reason ?? `Beyond ${lim.max} is scoped for your project.` });
@@ -115,7 +127,7 @@ export function evaluate(tierId: string, items: { id: string; qty: number }[], c
   for (const p of picks) for (const r of p.a.requires ?? []) if (!picks.some((x) => x.a.id === r))
     issues.push({ code: 'missing_dependency', id: p.a.id, message: `${p.a.name} requires ${catalog.addons.find((x) => x.id === r)?.name ?? r}` });
 
-  if (!lines.length && !needsQuote.length && !issues.length && !(ctx.described && tier.id === 'custom')) issues.push({ code: 'empty_quote', message: 'Choose a tier with a price, or at least one add-on' });
+  if (!lines.length && !needsQuote.length && !issues.length && !(ctx.described && tier.id === 'custom')) issues.push({ code: 'empty_quote', message: 'Choose a package with a price, or at least one add-on' });
   const sum = (b: string) => lines.filter((l) => l.billing === b).reduce((s, l) => s + l.lineTotal, 0);
   const estimateKind = tier.id === 'custom' ? 'custom' : needsQuote.length ? 'from' : 'fixed';
   return { tier, lines, included, needsQuote, issues, oneTimeTotal: sum('one-time'), monthlyTotal: sum('monthly'), estimateKind };

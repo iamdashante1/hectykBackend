@@ -16,7 +16,7 @@ import { LEGAL } from '../services/legal.js';
 import { day, notify } from '../services/notify.js';
 import { pushNotification } from '../services/push.js';
 import { offerForProposal, quoteOwner, type Who } from '../services/offers.js';
-import { currentOf, discountLabel, ensureVersions, inThirtyDays, jmd, mirror, priceVersion, proposalTitle, renderProposalPdf, UPKEEP, versionsOf, type Version } from '../services/proposals.js';
+import { currentOf, discountLabel, ensureVersions, inThirtyDays, jmd, mirror, priceVersion, proposalTitle, renderProposalPdf, UPKEEP, versionsOf, type Version, paidIn } from '../services/proposals.js';
 import { acceptFormSchema, staffProposalSchema, versionSchema } from '../schemas/quotes.js';
 
 /**
@@ -231,12 +231,12 @@ export const getProposalPage: RequestHandler = async (req, res, next) => {
     sendPage(res, 200, {
       ...base,
       body: `Proposal ${q.number}, version ${v.n}, for ${q.contact?.name ?? 'you'}.${v.validUntil ? ` Valid until ${day(v.validUntil)}.` : ''}`,
-      note: [v.upkeep && UPKEEP[v.upkeep].words, v.notes].filter(Boolean).join('\n\n') || undefined,
+      note: [v.oneTimeTotal && `How you pay: ${paidIn(v.oneTimeTotal)}`, v.upkeep && UPKEEP[v.upkeep].words, v.notes].filter(Boolean).join('\n\n') || undefined,
       form: {
         action: req.originalUrl, label: 'Accept this proposal',
         fields: [
           { name: 'typedName', label: 'Your full name', type: 'text', required: true, maxLength: 120, autocomplete: 'name' },
-          { name: 'agree', label: `I accept this proposal, including its prices, and the ${TERMS.text} (version ${LEGAL.version}). I understand an invoice follows and payment is by bank transfer.`, link: TERMS, type: 'checkbox', required: true },
+          { name: 'agree', label: `I accept this proposal, including its prices, and the ${TERMS.text} (version ${LEGAL.version}). I understand invoices follow and payment is by bank transfer.`, link: TERMS, type: 'checkbox', required: true },
           { name: 'terms', type: 'hidden', value: LEGAL.version },
         ],
       },

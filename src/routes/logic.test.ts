@@ -96,6 +96,12 @@ describe('quotes from someone on a client’s team', () => {
     await get(`/api/quotes/${id}`, as('mel')).expect(404);
     expect((await get('/api/quotes', as('books'))).body.data).toHaveLength(1);
   });
+  it('nor any invoice, or where to pay it', async () => {
+    await join('mel'); await join('books', 'boss', { canBill: true });
+    const inv = await Invoice.create({ number: 'HX-PAYTO', clerkUserId: 'boss', clientName: 'Boss', clientEmail: 'boss@example.com', currency: 'JMD', lineItems: [{ description: 'x', quantity: 1, unitAmount: 100 }], total: 100, status: 'issued', issuedAt: new Date() });
+    await get(`/api/invoices/${inv.id}`, as('mel')).expect(403);
+    expect((await get(`/api/invoices/${inv.id}`, as('books')).expect(200)).body.data).toHaveProperty('payTo');
+  });
   it('sent before this was fixed still convert to the account', async () => {
     await join('mel');
     const id = (await ask('mel')).body.data.id;

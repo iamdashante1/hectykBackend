@@ -69,7 +69,7 @@ export async function collect(req: Request): Promise<Section[]> {
 
   return [
     { title: 'Your profile', items: [[['Name', profile?.name], ['Email', profile?.email], ['Phone', profile?.phone], ['Job title', profile?.jobTitle], ['Company', profile?.company]]] },
-    { title: 'Business details', note: 'Your answers from onboarding and Project details.', items: onboarding ? [[...answers(onboarding.answers), ...answers(onboarding.details), ['Submitted', onboarding.completedAt]]] : [] },
+    { title: 'Business details', note: 'Your answers from onboarding and About your business.', items: onboarding ? [[...answers(onboarding.answers), ...answers(onboarding.details), ['Submitted', onboarding.completedAt]]] : [] },
     { title: 'Projects', items: projects.map((p) => [
       ['Project', p.name], ['Status', words(p.status)], ['Added', p.createdAt], ['Milestones', p.milestones.map((m) => `${m.title}${m.done ? ' (done)' : ''}`)],
       ...(p.ask ? ([['You asked to', p.ask.kind], ['Your reason', p.ask.reason], ['Asked on', p.ask.at]] as Row[]) : []),

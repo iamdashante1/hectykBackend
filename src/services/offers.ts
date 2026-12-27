@@ -125,7 +125,7 @@ export async function eligibleOffer(who: Who, { except, now = new Date() }: { ex
 export interface VersionOffer { holdId: string; name: string; until: Date }
 export async function offerForProposal(who: Who, tierId: string, except?: string): Promise<{ offer: VersionOffer; discount: number }> {
   const price = catalog.tiers.find((t) => t.id === tierId)?.price;
-  if (!price) throw new HttpError(422, 'offer_tier', 'Promos come off a website tier with a set price. This one is priced by proposal.');
+  if (!price) throw new HttpError(422, 'offer_tier', 'Promos come off a website package with a set price. This one is priced by proposal.');
   if (!(await eligibleOffer(who, { except }))) throw new HttpError(422, 'offer_unavailable', 'This client has no promo to use: it ended, was used, or they’re already a client.');
   await engage(who, 'proposal', new Date(), await currentOffer());
   const me = await resolve(who), now = new Date();

@@ -60,7 +60,7 @@ export const postInquiries: RequestHandler = async (req, res, next) => {
           data: {
             client_name: greetingName(body.name),
             message: body.message,
-            offer_note: hold && !hold.usedAt && hold.heldUntil > new Date() ? `J$${hold.amount.toLocaleString('en-US')} off a website tier, until ${day(hold.heldUntil)}` : '',
+            offer_note: hold && !hold.usedAt && hold.heldUntil > new Date() ? `J$${hold.amount.toLocaleString('en-US')} off a website package, until ${day(hold.heldUntil)}` : '',
             response_window: env.INQUIRY_RESPONSE_WINDOW,
             dashboard_url: `${env.APP_URL}/sign-up`,
           },

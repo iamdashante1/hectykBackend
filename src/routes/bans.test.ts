@@ -117,7 +117,10 @@ describe('a banned client', () => {
     expect(got).toMatchObject({ invoices: true, ban: { whole: true, reason: 'Unpaid invoices' } });
     expect(JSON.stringify(got)).not.toContain('Called twice'); // the private note
     expect((await request(app).get('/api/invoices').set(as())).body.data.map((i: any) => i.number)).toEqual([owed.number]);
-    await request(app).get(`/api/invoices/${owed.id}`).set(as()).expect(200);
+    const { PaymentDetails } = await import('../models/PaymentDetails.js');
+    await PaymentDetails.create({ bank: 'Test Bank', accountName: 'Hectyk Test', accountNumber: '0001234567', accountType: 'Savings', changedBy: 'x' });
+    expect((await request(app).get(`/api/invoices/${owed.id}`).set(as()).expect(200)).body.data.payTo).toMatchObject({ accountNumber: '0001234567' }); // they still need to know where to pay
+    await PaymentDetails.deleteMany({});
     for (const i of [paid, draft, other]) await request(app).get(`/api/invoices/${i.id}`).set(as()).expect(404);
   });
 

@@ -1,5 +1,5 @@
 import PDFDocument from 'pdfkit';
-import { catalog, evaluate, type QuoteLine } from '../catalog/index.js';
+import { catalog, evaluate, paymentStages, type QuoteLine } from '../catalog/index.js';
 import { day } from '../lib/dates.js';
 import { HttpError } from '../lib/errors.js';
 import type { QuoteDoc } from '../models/Quote.js';
@@ -15,6 +15,11 @@ export const UPKEEP: Record<Upkeep, { who: string; words: string }> = {
   hectyk: { who: 'Hectyk', words: 'Hectyk maintains the finished work. You can use our icons, components and other materials in it while we do. If you end our services, you have 60 days to remove or replace them.' },
   client: { who: 'Your team', words: 'Your team maintains the finished work. Once everything is paid, it can keep using our icons, components and other materials in it permanently.' },
 };
+/** "Deposit $1,500 to begin, design payment $3,000 once you approve the design and final payment $25,500 before launch." Empty when nothing one-time is due. */
+export function paidIn(total: number): string {
+  const parts = paymentStages(total).map((p, i) => `${i ? p.name.toLowerCase() : p.name} ${jmd(p.amount)} ${p.when}`);
+  return parts.length ? `${[parts.slice(0, -1).join(', '), parts.at(-1)].filter(Boolean).join(' and ')}.` : '';
+}
 export interface VersionInput { tierId: string; items: { id: string; qty: number }[]; customLines: CustomLine[]; discount: number; growthModule?: string }
 export type Line = Omit<QuoteLine, 'kind'> & { kind: QuoteLine['kind'] | 'custom' };
 export interface Version {
@@ -121,6 +126,10 @@ export function renderProposalPdf(q: QuoteDoc, v: Version): Promise<Buffer> {
     row('One-time total', '', jmd(v.oneTimeTotal), { bold: true });
     if (v.monthlyTotal) row('Monthly', '', `${jmd(v.monthlyTotal)} /mo`, { bold: true });
 
+    if (v.oneTimeTotal) {
+      doc.moveDown(1).font('Helvetica-Bold').fontSize(11).fillColor(ink).text('How you pay', L);
+      doc.font('Helvetica').fillColor(ink).text(paidIn(v.oneTimeTotal), { width: W });
+    }
     if (q.needsQuote?.length && v.n === (q.currentVersion ?? 1)) {
       doc.moveDown(1).font('Helvetica-Bold').fontSize(11).fillColor(ink).text('Still to scope', L);
       doc.font('Helvetica').fillColor(muted);
