@@ -197,7 +197,7 @@ export const postByIdConvert: RequestHandler = async (req, res, next) => {
       const care = v.upkeep === 'client' ? undefined : catalog.carePlans.find((c) => c.id === q.carePlanId); // they asked for a plan, then agreed to look after it themselves
       const monthly = [
         ...v.lines.filter((l) => l.billing === 'monthly').map((l) => ({ description: l.name, quantity: l.qty, unitAmount: l.unitPrice * 100 })),
-        ...(care ? [{ description: `${care.name} care plan`, quantity: 1, unitAmount: care.fromMonthly * 100 }] : []),
+        ...(care ? [{ description: `${care.name} care plan`, quantity: 1, unitAmount: care.fromMonthly * 100, plan: true }] : []),
       ];
       undo.push(() => Retainer.deleteMany({ quoteId: q.id }));
       const retainer = monthly.length

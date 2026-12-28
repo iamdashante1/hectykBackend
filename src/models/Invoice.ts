@@ -27,6 +27,7 @@ const invoiceSchema = new Schema(
     // Drafted by the retainer job (models/Retainer.ts): which retainer and month. One invoice per retainer per month.
     retainerId: String,
     period: String,
+    referralId: String, // carries a free month for introducing someone (services/referrals.ts)
   },
   // A save made from an old copy is refused (409 `changed`). Updates that skip save() must add 1 to __v themselves.
   { timestamps: true, optimisticConcurrency: true },

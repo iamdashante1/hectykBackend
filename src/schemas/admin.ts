@@ -12,6 +12,16 @@ export const clientBody = z.object({
 });
 
 // ---------- client notes, call log, reminders ----------
+// ---------- leads added by hand ----------
+const leadFields = {
+  name: z.string().trim().min(1).max(120), email: z.string().trim().toLowerCase().email().max(254).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(),
+  company: z.string().trim().max(120).nullable().optional(), message: z.string().trim().max(5000).nullable().optional(), partnerName: z.string().trim().max(120).nullable().optional(), followUpAt: date.nullable().optional(),
+};
+export const leadBody = z.object({ ...leadFields, origin: z.enum(['contacted_us', 'referral', 'partner']) }).strict()
+  .refine((b) => b.email || b.phone, { path: ['phone'], message: 'Add a phone number or an email' })
+  .refine((b) => b.origin !== 'partner' || b.partnerName, { path: ['partnerName'], message: 'Say which partner sent them' });
+export const leadPatch = z.object({ ...leadFields, status: z.enum(['new', 'replied', 'converted', 'archived']), lostReason: z.string().trim().max(300).nullable() }).partial().strict().refine((b) => Object.keys(b).length, 'Nothing to change');
+
 export const noteBody = z.object({ kind: z.enum(NOTE_KINDS).default('note'), body: z.string().trim().min(1).max(4000), remindAt: date.nullable().optional() });
 
 // ---------- expenses ----------

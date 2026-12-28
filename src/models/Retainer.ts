@@ -7,7 +7,8 @@ import { Schema, model } from 'mongoose';
  */
 export const RETAINER_STATUSES = ['active', 'paused', 'ended'] as const;
 const line = new Schema(
-  { description: { type: String, required: true, trim: true, maxlength: 300 }, quantity: { type: Number, required: true, min: 1, max: 10_000 }, unitAmount: { type: Number, required: true, min: 0 } },
+  { description: { type: String, required: true, trim: true, maxlength: 300 }, quantity: { type: Number, required: true, min: 1, max: 10_000 }, unitAmount: { type: Number, required: true, min: 0 },
+    plan: Boolean }, // the care plan itself, not hosting or an add-on beside it: what a free month covers (services/referrals.ts)
   { _id: false },
 );
 const retainerSchema = new Schema(

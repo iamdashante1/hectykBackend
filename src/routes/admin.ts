@@ -21,6 +21,8 @@ const staffOnly = [requireAuth, requireRole('admin', 'team')];
 export const adminRouter = Router();
 adminRouter.use(...staffOnly);
 adminRouter.get('/inquiries', c.getInquiries);
+adminRouter.post('/inquiries', c.postInquiries); // someone who phoned, or was introduced
+adminRouter.get('/inquiries/due', c.getInquiriesDue);
 adminRouter.get('/inquiries/:id', c.getInquiriesById);
 adminRouter.patch('/inquiries/:id', c.patchInquiriesById);
 adminRouter.post('/inquiries/:id/notes', c.postInquiriesByIdNotes);

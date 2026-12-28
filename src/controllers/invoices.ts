@@ -9,6 +9,7 @@ import { formatRef, nextSeq } from '../models/Counter.js';
 import { audit } from '../lib/audit.js';
 import { portalLink } from '../lib/links.js';
 import { getTemplate } from '../email/templates.js';
+import { giveBack } from '../services/referrals.js';
 import { pushNotification } from '../services/push.js';
 import { emailTeam, pushToTeam } from '../services/teamNotify.js';
 import { day, money, notify } from '../services/notify.js';
@@ -124,6 +125,7 @@ export const postByIdVoid: RequestHandler = async (req, res, next) => {
     if (inv.status !== 'draft' && inv.status !== 'issued') throw new HttpError(409, 'invalid_state', `A ${inv.status} invoice cannot be voided`);
     inv.status = 'void';
     await inv.save();
+    if (inv.referralId) await giveBack(inv.referralId); // the free month it carried goes on the next one
     if (inv.issuedAt) {
       const note = { title: `Invoice ${inv.number} was cancelled`, url: `/portal/invoices/${inv.id}` };
       await pushNotification(inv.clerkUserId, note);

@@ -6,13 +6,14 @@ import { Flag } from '../models/Flag.js';
 /**
  * Server flags: parts of the product staff can switch off and on without a deploy (PATCH /api/staff/flags/:key, from the app).
  * To add one: add it here, then put `whenOn('key')` on its route, `flag: 'key'` on its job, or check `flagOn('key')`.
- * Everything is on until someone switches it off.
+ * Everything is on until someone switches it off, except what says `startsOff`.
  */
 export const FLAGS = {
   enquiries: { group: 'Website', label: 'Contact form', about: 'New enquiries from the website', off: 'We aren’t taking enquiries through the website right now. Please email us instead.' },
   quotes: { group: 'Website', label: 'Quote requests', about: 'Asking for a quote from the pricing tools', off: 'We aren’t taking quote requests right now. Please check back soon.' },
   'newsletter-signup': { group: 'Website', label: 'Newsletter sign-up', about: 'The sign-up form on the website', off: 'Newsletter sign-up is closed for now. Please check back soon.' },
   promotions: { group: 'Website', label: 'Promotions', about: 'The running promo on the website, in the portal and for new enquiries. Discounts people already hold still count.' },
+  referrals: { group: 'Client portal', label: 'Referrals', about: 'Clients’ links for introducing someone. Free months already under way still arrive.', off: 'Referrals are closed right now.', startsOff: true },
   'project-requests': { group: 'Client portal', label: 'New project requests', about: 'Clients sending a brief', off: 'We aren’t taking new project requests right now. Send us a support message if it’s urgent.' },
   meetings: { group: 'Client portal', label: 'Meeting requests', about: 'Clients asking for a meeting. You can still schedule them.', off: 'Meeting requests are paused right now. Please check back soon.' },
   support: { group: 'Client portal', label: 'Support requests', about: 'Clients opening a new request', off: 'Support requests are paused right now. Please email us instead.' },
@@ -23,7 +24,7 @@ export const FLAGS = {
   'problem-alerts': { group: 'Automatic', label: 'Problem alerts', about: 'A notification to the team when the website or the API has an error' },
   'project-removals': { group: 'Automatic', label: 'Removing cancelled projects', about: 'Removes a project 90 days after it is cancelled, and deletes removed ones 30 days later' },
   'newsletter-new-accounts': { group: 'Automatic', label: 'Newsletter for new clients', about: 'New client accounts are subscribed when they join' },
-} as const satisfies Record<string, { group: string; label: string; about: string; off?: string }>;
+} as const satisfies Record<string, { group: string; label: string; about: string; off?: string; startsOff?: true }>;
 export type FlagKey = keyof typeof FLAGS;
 export const FLAG_KEYS = Object.keys(FLAGS) as FlagKey[];
 export const isFlagKey = (k: string): k is FlagKey => Object.hasOwn(FLAGS, k);
@@ -48,14 +49,15 @@ async function current() {
 }
 export const forgetFlags = () => { readAt = 0; };
 
-export const flagOn = async (key: FlagKey) => (await current()).get(key)?.on ?? true;
+const byDefault = (key: FlagKey) => !('startsOff' in FLAGS[key]);
+export const flagOn = async (key: FlagKey) => (await current()).get(key)?.on ?? byDefault(key);
 
 /** Every flag as staff see it. */
 export async function listFlags() {
   const now = await current();
   return FLAG_KEYS.map((key) => {
     const f: { group: string; label: string; about: string; off?: string } = FLAGS[key], r = now.get(key);
-    return { key, group: f.group, label: f.label, about: f.about, on: r?.on ?? true, defaultMessage: f.off, message: r?.message || undefined, changedBy: r?.changedBy ?? undefined, changedAt: r?.updatedAt };
+    return { key, group: f.group, label: f.label, about: f.about, on: r?.on ?? byDefault(key), defaultMessage: f.off, message: r?.message || undefined, changedBy: r?.changedBy ?? undefined, changedAt: r?.updatedAt };
   });
 }
 

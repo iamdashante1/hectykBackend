@@ -254,7 +254,7 @@ describe('running promos', () => {
   it('say what to show for a form that is off', async () => {
     await request(app).patch('/api/staff/flags/enquiries').set(staff).send({ on: false, message: 'Back on Monday.' });
     const r = (await request(app).get('/api/flags')).body;
-    expect(r.data).toMatchObject({ enquiries: false, quotes: true }); expect(r.meta.messages).toEqual({ enquiries: 'Back on Monday.' });
+    expect(r.data).toMatchObject({ enquiries: false, quotes: true }); expect(r.meta.messages).toMatchObject({ enquiries: 'Back on Monday.' });
   });
 
   it('ask for a new website build once per change, and try again after a failure', async () => {

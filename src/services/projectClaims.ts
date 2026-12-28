@@ -17,6 +17,7 @@ import { CLIENT_SEES, DeliveryItem, isPrivate, Project } from '../models/Work.js
 import { findUserByEmail, hasVerifiedEmail } from './identity.js';
 import { moveAgreements } from './legal.js';
 import { moveHolds } from './offers.js';
+import { moveReferrals } from './referrals.js';
 import { notifyStaff } from './push.js';
 import { ownInUse } from './orgs.js';
 import { invitationsFor } from './teamInvites.js';
@@ -55,7 +56,7 @@ export async function moveRecords(from: string, to: string): Promise<number> {
     ...([Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<{ clientId: string }>[])
       .map((M) => M.updateMany({ clientId: from }, { $set: { clientId: to } })),
   ]);
-  await Promise.all([moveHolds(from, to), moveAgreements(from, to)]);
+  await Promise.all([moveHolds(from, to), moveReferrals(from, to), moveAgreements(from, to)]);
   return moved.reduce((n, r) => n + r.modifiedCount, 0);
 }
 

@@ -17,10 +17,12 @@ import { Inquiry } from '../models/Inquiry.js';
 import { Invoice } from '../models/Invoice.js';
 import { Membership } from '../models/Team.js';
 import { describeUsers, inviteUser } from '../services/identity.js';
-import { date, clientBody, noteBody, expenseBody, expensePatch, taskBody, expoToken } from '../schemas/admin.js';
-import { isBannedAccount } from '../services/bans.js';
+import { date, clientBody, leadBody, leadPatch, noteBody, expenseBody, expensePatch, taskBody, expoToken } from '../schemas/admin.js';
+import { isBanned, isBannedAccount } from '../services/bans.js';
 import { keepOwn } from '../services/orgs.js';
 import { refuseStaff } from '../services/staffAccounts.js';
+import { Referral } from '../models/Referral.js';
+import { recordEngagement } from '../services/offers.js';
 import { linkExistingAccount, moveRecords } from '../services/projectClaims.js';
 
 /** Handlers for routes/admin.ts (wiring, paths and middleware live there). */
@@ -35,7 +37,10 @@ export function range(req: Request) {
   return q.from || q.to ? { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: q.to } : {}) } : undefined;
 }
 
-// ---------- enquiries (from the website contact form) ----------
+// ---------- leads: website enquiries, and people the team added ----------
+/** Missing on ones from before the team could add their own. App versions from then only know these, so the plain list is only these. */
+const FROM_FORM: Record<string, unknown> = { origin: { $in: ['form', null] } };
+const OPEN_LEAD: Record<string, unknown> = { status: { $nin: ['converted', 'archived'] } };
 export const INQ_STATUSES = ['new', 'replied', 'converted', 'archived'] as const;
 
 // ---------- clients ----------
@@ -67,7 +72,33 @@ export const getInquiries: RequestHandler = async (req, res, next) => {
     const status = typeof req.query.status === 'string' ? z.enum(INQ_STATUSES).parse(req.query.status) : undefined;
     // Documents from before the workflow existed have no status: they count as new.
     const filter: Record<string, unknown> = status === 'new' ? { $or: [{ status: 'new' }, { status: { $exists: false } }] } : status ? { status } : {};
-    res.json({ data: await Inquiry.find(filter).select('-notification -acknowledgement').sort({ createdAt: -1 }).limit(200) });
+    res.json({ data: await Inquiry.find(req.query.all === '1' ? filter : { ...filter, ...FROM_FORM }).select('-notification -acknowledgement').sort({ createdAt: -1 }).limit(200) });
+  } catch (e) { next(e); }
+};
+
+/** To follow up by the end of today, oldest first. */
+export const getInquiriesDue: RequestHandler = async (_req, res, next) => {
+  try {
+    const tomorrow = new Date(startOfDay(new Date()).getTime() + 864e5);
+    res.json({ data: await Inquiry.find({ followUpAt: { $lt: tomorrow }, ...OPEN_LEAD }).select('-notification -acknowledgement').sort({ followUpAt: 1 }).limit(100) });
+  } catch (e) { next(e); }
+};
+
+/** Someone who phoned, wrote on WhatsApp, or was introduced. `?anyway=1` adds them even though they look like someone we have. */
+export const postInquiries: RequestHandler = async (req, res, next) => {
+  try {
+    const b = leadBody.parse(req.body), email = b.email || undefined, phone = b.phone || undefined;
+    if (email && await isBanned({ email })) throw new HttpError(409, 'client_banned', 'This person is banned. Lift the ban first.');
+    const same = [...(email ? [{ email }] : []), ...(phone ? [{ phone }] : [])];
+    if (req.query.anyway !== '1') {
+      if (await Inquiry.exists({ $or: same, ...OPEN_LEAD })) throw new HttpError(409, 'duplicate', 'You already have an open lead with that phone or email');
+      if (await Client.exists({ $or: same, linkedTo: { $exists: false } })) throw new HttpError(409, 'duplicate', 'A client already has that phone or email');
+    }
+    const q = await Inquiry.create({ ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== null && v !== '')), createdBy: me(req) });
+    // They got in touch, just not through the website, so a running promo is kept for them too (Terms, section 3).
+    if (email && b.origin === 'contacted_us') await recordEngagement({ email }, 'enquiry');
+    await audit(req, 'inquiry.create', q.id, `Lead ${q.name} added`);
+    res.status(201).json({ data: q });
   } catch (e) { next(e); }
 };
 
@@ -81,10 +112,17 @@ export const getInquiriesById: RequestHandler = async (req, res, next) => {
 
 export const patchInquiriesById: RequestHandler = async (req, res, next) => {
   try {
-    const { status } = z.object({ status: z.enum(INQ_STATUSES) }).parse(req.body);
-    const q = await Inquiry.findByIdAndUpdate(idParam(req), { status }, { returnDocument: 'after' }).select('-notification -acknowledgement');
+    const b = leadPatch.parse(req.body), { status } = b;
+    const q = await Inquiry.findById(idParam(req)).select('-notification -acknowledgement');
     if (!q) throw notFound('Enquiry');
-    await audit(req, 'inquiry.status', q.id, `Enquiry from ${q.name} marked ${status}`);
+    applyNullable(q, b);
+    if (!q.email && !q.phone) throw new HttpError(422, 'no_contact', 'Keep a phone number or an email, so you can reach them');
+    if (b.followUpAt !== undefined) q.followedUpAt = undefined; // a new date is a new reminder
+    if (status === 'archived' || status === 'converted') q.followUpAt = undefined;
+    if (status === 'new' || status === 'replied') q.lostReason = undefined;
+    await q.save();
+    if (status) await audit(req, 'inquiry.status', q.id, `Enquiry from ${q.name} marked ${status}${b.lostReason ? `: ${b.lostReason}` : ''}`);
+    else await audit(req, 'inquiry.update', q.id, b.followUpAt ? `Follow up with ${q.name} on ${ymd(b.followUpAt)}` : `Lead ${q.name} edited`);
     res.json({ data: q });
   } catch (e) { next(e); }
 };
@@ -105,15 +143,18 @@ export const postInquiriesByIdConvert: RequestHandler = async (req, res, next) =
     const q = await Inquiry.findById(idParam(req)).select('-notification -acknowledgement');
     if (!q) throw notFound('Enquiry');
     if (q.status === 'converted') throw new HttpError(409, 'invalid_state', 'This enquiry is already converted');
-    await refuseStaff({ email: q.email });
+    if (q.email) await refuseStaff({ email: q.email });
     // While the portal is offline there is nothing to invite them to: they become a client without an account instead.
     let clientId: string | undefined;
-    if (!env.PORTAL_ENABLED) {
-      const existing = await Client.findOne({ email: q.email, linkedTo: { $exists: false } });
-      const c = existing ?? await Client.create({ name: q.name, email: q.email, createdBy: me(req) });
+    // Without an email there is nowhere to send an invite either.
+    if (!env.PORTAL_ENABLED || !q.email) {
+      const existing = q.email ? await Client.findOne({ email: q.email, linkedTo: { $exists: false } }) : null;
+      const c = existing ?? await Client.create({ name: q.name, email: q.email, phone: q.phone, company: q.company, createdBy: me(req) });
       clientId = `${LOCAL_PREFIX}${c.id}`;
     }
-    const invited = env.PORTAL_ENABLED && invite ? await inviteUser(q.email, q.name) : 'skipped';
+    const invited = env.PORTAL_ENABLED && invite && q.email ? await inviteUser(q.email, q.name) : 'skipped';
+    if (clientId) await Referral.updateOne({ inquiryId: q.id, account: { $exists: false } }, { $set: { account: clientId } }).catch((e) => { if (e.code !== 11000) throw e; });
+    q.followUpAt = undefined;
     q.status = 'converted'; // last, so a try that failed can be made again
     await q.save();
     await audit(req, 'inquiry.convert', q.id, `Enquiry from ${q.name} converted${invited === 'sent' ? ', portal invite sent' : clientId ? ', added as a client' : ''}`);
@@ -299,6 +340,7 @@ const refundedIn = (r: NonNullable<ReturnType<typeof range>>): Record<string, un
  * paid in the period less what was refunded in it. Only one currency can be added up: the others are named, not counted.
  */
 const MAIN_CURRENCY = 'JMD';
+const leadsBy = (by: unknown, match: Record<string, unknown>) => Inquiry.aggregate<{ _id: string; count: number; won: number }>([{ $match: match }, { $group: { _id: by, count: { $sum: 1 }, won: { $sum: { $cond: [{ $eq: ['$status', 'converted'] }, 1, 0] } } } }, { $sort: { count: -1, _id: 1 } }]);
 export const getReportsSummary: RequestHandler = async (req, res, next) => {
   try {
     const r = range(req), currency = MAIN_CURRENCY;
@@ -306,7 +348,7 @@ export const getReportsSummary: RequestHandler = async (req, res, next) => {
       const [x] = await Invoice.aggregate<{ total: number; count: number }>([{ $match: { currency, ...match } }, { $group: { _id: null, total: { $sum: '$total' }, count: { $sum: 1 } } }]);
       return { total: x?.total ?? 0, count: x?.count ?? 0 };
     };
-    const [received, paid, refunds, receivables, overdue, drafts, byCategory, enquiries, invoiced, spent] = await Promise.all([
+    const [received, paid, refunds, receivables, overdue, drafts, byCategory, enquiries, invoiced, spent, leads, partners, months] = await Promise.all([
       add({ status: { $in: ['paid', 'refunded'] }, ...(r ? { paidAt: r } : {}) }),
       add({ status: 'paid', ...(r ? { paidAt: r } : {}) }),
       add(r ? refundedIn(r) : { status: 'refunded' }),
@@ -314,14 +356,17 @@ export const getReportsSummary: RequestHandler = async (req, res, next) => {
       add({ status: 'issued', dueDate: { $lt: startOfDay(new Date()) } }),
       Invoice.countDocuments({ status: 'draft' }),
       Expense.aggregate<{ _id: string; total: number; count: number }>([{ $match: { currency, ...(r ? { date: r } : {}) } }, { $group: { _id: '$category', total: { $sum: '$amount' }, count: { $sum: 1 } } }, { $sort: { total: -1, _id: 1 } }]),
-      Inquiry.aggregate<{ _id: string; count: number }>([{ $match: r ? { createdAt: r } : {} }, { $group: { _id: { $ifNull: ['$source', ''] }, count: { $sum: 1 } } }, { $sort: { count: -1, _id: 1 } }]),
+      Inquiry.aggregate<{ _id: string; count: number }>([{ $match: { ...FROM_FORM, ...(r ? { createdAt: r } : {}) } }, { $group: { _id: { $ifNull: ['$source', ''] }, count: { $sum: 1 } } }, { $sort: { count: -1, _id: 1 } }]),
       Invoice.distinct('currency', { status: { $in: ['issued', 'paid', 'refunded'] } }), Expense.distinct('currency'),
+      leadsBy({ $ifNull: ['$origin', 'form'] }, r ? { createdAt: r } : {}), leadsBy('$partnerName', { origin: 'partner', ...(r ? { createdAt: r } : {}) }),
+      Referral.aggregate<{ total: number; count: number }>([{ $match: { status: 'given', ...(r ? { givenAt: r } : {}) } }, { $group: { _id: null, total: { $sum: '$reward.value' }, count: { $sum: 1 } } }]),
     ]);
     res.json({ data: {
       currency, otherCurrencies: [...new Set([...invoiced, ...spent])].filter((c) => c !== currency).sort(),
       revenue: { total: received.total - refunds.total, count: paid.count }, refunds, receivables, overdue, drafts,
       expenses: byCategory.reduce((s, c) => ({ total: s.total + c.total, count: s.count + c.count }), { total: 0, count: 0 }),
       byCategory: byCategory.map((c) => ({ category: c._id, total: c.total })), enquiries: enquiries.map((e) => ({ source: e._id, count: e.count })),
+      leads: leads.map((l) => ({ origin: l._id, count: l.count, won: l.won })), partners: partners.map((l) => ({ name: l._id, count: l.count, won: l.won })), freeMonths: { total: months[0]?.total ?? 0, count: months[0]?.count ?? 0 },
     } });
   } catch (e) { next(e); }
 };

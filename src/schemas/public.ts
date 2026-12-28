@@ -10,6 +10,7 @@ export const inquirySchema = z.object({
   email: z.string().trim().email().max(254),
   message: z.string().trim().min(10).max(5000),
   consent: z.literal(true),
+  ref: z.string().max(40).optional().catch(undefined), // the link they came by (services/referrals.ts); a wrong one is ignored
 });
 export const newsletterSchema = z.object({ email: z.string().trim().email().max(254) });
 

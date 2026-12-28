@@ -13,6 +13,7 @@ import { reportProblem, safePath } from '../services/problems.js';
 import { sendPage } from '../lib/page.js';
 import { sendWelcome, unsubscribeTokenValid } from '../services/newsletter.js';
 import { isBanned } from '../services/bans.js';
+import { introducedByLink } from '../services/referrals.js';
 import { recordEngagement } from '../services/offers.js';
 import { day } from '../lib/dates.js';
 import { logger } from '../lib/logger.js';
@@ -33,12 +34,13 @@ export const home = { href: env.APP_URL, label: 'Go to hectyk.com' };
 
 export const postInquiries: RequestHandler = async (req, res, next) => {
   try {
-    const body = inquirySchema.parse(req.body);
+    const { ref, ...body } = inquirySchema.parse(req.body);
     const clerkUserId = clerkConfigured ? getAuth(req).userId ?? undefined : undefined;
     // A banned client can still write to us, and the message says so. They get no reply by themselves and no promo.
     const banned = await isBanned({ account: clerkUserId, email: body.email });
     const doc = await Inquiry.create({ ...body, clerkUserId, ...(banned ? { banned } : {}) });
     const hold = banned ? null : await recordEngagement(clerkUserId ? { account: clerkUserId } : { email: body.email }, 'enquiry');
+    const introduced = !banned && !!ref && await introducedByLink(ref, { who: clerkUserId ? { account: clerkUserId } : { email: body.email }, name: body.name, inquiryId: doc.id });
     await notifyStaff({ title: `New enquiry from ${body.name}${banned ? ' (banned)' : ''}`, body: body.message.slice(0, 140), url: `/(app)/enquiry/${doc.id}` });
 
     // Emails run after the inquiry is stored, so a mail failure never loses the message.
@@ -48,7 +50,7 @@ export const postInquiries: RequestHandler = async (req, res, next) => {
           to,
           replyTo: body.email,
           template: 'inquiry-internal',
-          data: { client_full_name: body.name, email: body.email, message: [body.subject && `Subject: ${SUBJECT_LABEL[body.subject]}`, body.source && `Heard about us: ${SOURCE_LABEL[body.source]}`, body.message].filter(Boolean).join('\n\n') },
+          data: { client_full_name: body.name, email: body.email, message: [body.subject && `Subject: ${SUBJECT_LABEL[body.subject]}`, body.source && `Heard about us: ${SOURCE_LABEL[body.source]}`, introduced && 'Introduced by a client. See Referrals in the app.', body.message].filter(Boolean).join('\n\n') },
           dedupeKey: `inquiry-internal-${doc.id}`,
         })
       : { status: 'skipped', reason: 'no team address configured' };

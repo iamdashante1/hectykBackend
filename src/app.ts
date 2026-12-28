@@ -20,6 +20,7 @@ import { meRouter, staffRouter, teamRouter } from './routes/team.js';
 import { handoverRouter } from './routes/handover.js';
 import { legalRouter } from './routes/legal.js';
 import { deliveryRouter, onboardingRouter, preferencesRouter, projectsRouter } from './routes/projects.js';
+import { referralsRouter, staffReferralsRouter } from './routes/referrals.js';
 import { catalogRouter, quotesRouter } from './routes/quotes.js';
 import { testimonialsRouter } from './routes/testimonials.js';
 import { publicRouter } from './routes/public.js';
@@ -70,6 +71,8 @@ export function createApp() {
   app.use('/api/handover', handoverRouter);
   app.use('/api/me', meRouter);
   app.use('/api/team', teamRouter);
+  app.use('/api/referrals', referralsRouter);
+  app.use('/api/staff/referrals', staffReferralsRouter);
   app.use('/api/staff', staffRouter);
   app.use('/api/staff', adminRouter);
   app.use('/api/tasks', tasksRouter);

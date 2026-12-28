@@ -5,6 +5,8 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { day, money, notify, sentOrThrow } from '../services/notify.js';
 import { Invoice } from '../models/Invoice.js';
 import { Retainer, nextRun, period } from '../models/Retainer.js';
+import { Referral } from '../models/Referral.js';
+import { planLine } from '../services/referrals.js';
 import { retainerCreate, retainerPatch, retainerQuery } from '../schemas/retainers.js';
 
 /** Staff manage retainers (monthly billing). The job jobs/retainerInvoices.ts drafts the invoices. */
@@ -43,7 +45,8 @@ export const patchRetainer: RequestHandler = async (req, res, next) => {
     if (!r) throw notFound('Monthly plan');
     if (r.status === 'ended') throw new HttpError(409, 'invalid_state', 'A plan that has ended can’t change. Make a new one.');
     for (const k of ['clientName', 'clientEmail', 'title', 'dueDays'] as const) if (b[k] !== undefined) r.set(k, b[k]);
-    if (b.lines) r.set('lines', b.lines);
+    // App versions that don't send which line is the plan keep the mark on a line that still says the same.
+    if (b.lines) r.set('lines', b.lines.map((l) => (l.plan === undefined && r.lines.some((x) => x.plan && x.description === l.description) ? { ...l, plan: true } : l)));
     const dayChanged = b.dayOfMonth !== undefined && b.dayOfMonth !== r.dayOfMonth;
     if (b.dayOfMonth !== undefined) r.dayOfMonth = b.dayOfMonth;
     const before = r.status, planned = r.nextRunAt;
@@ -69,9 +72,10 @@ export const postRetainerRenewalNotice: RequestHandler = async (req, res, next) 
     const r = await Retainer.findById(idParam(req));
     if (!r) throw notFound('Monthly plan');
     if (r.status !== 'active' || !r.nextRunAt) throw new HttpError(409, 'invalid_state', 'Only a plan that is on renews');
+    const free = (await Referral.exists({ referrer: r.clientId, status: 'earned' })) ? planLine(r.lines) : -1; // the coming month is their free one
     const sent = sentOrThrow(await notify({
       to: r.clientEmail, recipientId: r.clientId, template: 'renewal', dedupeKey: `renewal-${r.id}-${period(r.nextRunAt)}`,
-      data: { plan_name: r.title, renewal_date: day(r.nextRunAt), plan_amount: money(r.lines.reduce((s, l) => s + l.quantity * l.unitAmount, 0), r.currency) },
+      data: { plan_name: r.title, renewal_date: day(r.nextRunAt), plan_amount: money(r.lines.reduce((s, l, i) => s + (i === free ? 0 : l.quantity * l.unitAmount), 0), r.currency) },
     }));
     await audit(req, 'retainer.notice', r.id, `Renewal notice for "${r.title}" sent to ${r.clientName}`);
     res.status(201).json({ data: sent });

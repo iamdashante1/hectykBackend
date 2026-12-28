@@ -12,6 +12,7 @@ import { Invoice, Payment } from '../models/Invoice.js';
 import { Quote } from '../models/Quote.js';
 import { Membership, Organization } from '../models/Team.js';
 import { personOf } from './orgs.js';
+import { Referral } from '../models/Referral.js';
 import { Testimonial } from '../models/Testimonial.js';
 import { CLIENT_SEES, DeliveryItem, Onboarding, Preference, Project } from '../models/Work.js';
 import { UPKEEP } from './proposals.js';
@@ -102,6 +103,7 @@ export async function collect(req: Request): Promise<Section[]> {
     { title: 'Your review', items: review ? [[['Stars', review.rating], ['Review', review.quote], ['Shown as', [review.name, review.role, review.company].filter(Boolean).join(', ')], ['Status', words(review.status)]]] : [] },
     { title: 'Organization', note: 'The one that is open in the portal. Open another there to download its records.', items: org ? [[['Name', org.name], ['Industry', org.industry], ['Website', org.website], ['Address', org.address], ...(billing ? ([['Billing contact', [org.billingName, org.billingEmail].filter(Boolean).join(', ')]] as Row[]) : []), ['Departments', org.departments.filter((d) => owner || d.memberIds.includes(me)).map((d) => d.name)]]] : [] },
     { title: 'People in it', items: members.length ? [[['Owner', [team[head]?.name, team[head]?.email].filter(Boolean).join(', ')], ['Members', members.map((m) => [team[m.memberId]?.name, m.email].filter(Boolean).join(', '))]]] : [] },
+    ...(owner ? [{ title: 'People you introduced', note: 'We don’t say who: what they do with us is private.', items: (await Referral.find({ referrer: account }).sort(newest).lean()).map((r): Row[] => [['Date', r.createdAt], ['Step', r.status], ['Free month', r.reward?.plan]]) }] : []),
     ...(owner ? [{ title: 'Messages from the contact form', items: enquiries.map((e): Row[] => [['Sent', e.createdAt], ['Name', e.name], ['Email', e.email], ['Message', e.message]]) }] : []),
     { title: 'Your settings', items: [[
       ['Guide', prefs?.mascot && words(prefs.mascot)], ['Theme', prefs?.theme && words(prefs.theme)], ['Motion', prefs?.motion && words(prefs.motion)], ['Text size', prefs?.text && `${prefs.text}%`],

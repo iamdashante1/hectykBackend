@@ -39,7 +39,7 @@ export const publicOffers = async (now = new Date()) => ((await flagOn('promotio
   : []);
 
 /** The account (a team member's is the owner's) and an address that is certainly theirs. */
-async function resolve(who: Who): Promise<{ account?: string; email?: string }> {
+export async function resolve(who: Who): Promise<{ account?: string; email?: string }> {
   if (!who.account) return { email: who.email?.trim().toLowerCase() || undefined };
   if (isLocalClient(who.account)) {
     const c = await Client.findById(who.account.slice(LOCAL_PREFIX.length)).select('email linkedTo').lean();
@@ -52,7 +52,7 @@ async function resolve(who: Who): Promise<{ account?: string; email?: string }> 
 }
 
 /** Promos are for new clients: nothing agreed before, and no project of theirs from before they engaged. `except`: the proposal being looked at. */
-async function isNew({ account, email }: { account?: string; email?: string }, since: Date, except?: string): Promise<boolean> {
+export async function isNew({ account, email }: { account?: string; email?: string }, since: Date, except?: string): Promise<boolean> {
   // Starting another organization doesn't make someone a new client again.
   const ids = account ? await accountsOf(await personOf(account)) : [];
   const mine = [...(account ? [{ clerkUserId: { $in: ids } }, { clientId: { $in: ids } }] : []), ...(email ? [{ 'contact.email': email }] : [])];

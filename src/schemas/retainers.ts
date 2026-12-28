@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { RETAINER_STATUSES } from '../models/Retainer.js';
 
-const line = z.object({ description: z.string().trim().min(1).max(300), quantity: z.number().int().min(1).max(10_000), unitAmount: z.number().int().min(0) });
+const line = z.object({ description: z.string().trim().min(1).max(300), quantity: z.number().int().min(1).max(10_000), unitAmount: z.number().int().min(0), plan: z.boolean().optional() });
 
 export const retainerCreate = z.object({
   clientId: z.string().min(1).max(100),

@@ -35,6 +35,7 @@ export async function forgetUser(clerkUserId: string) {
     Client.updateMany({ linkedTo: mine }, { $unset: { email: 1, phone: 1 } }),
     OfferHold.deleteMany({ clerkUserId: mine, usedAt: { $exists: false } }),
     OfferHold.updateMany({ clerkUserId: mine }, { $unset: { email: 1 } }),
+    (await import('./referrals.js')).forgetReferrals(accounts),
     Testimonial.deleteMany({ clerkUserId: mine }),
     Organization.updateMany({ accountId: mine }, { $unset: { billingName: 1, billingEmail: 1, address: 1 }, $set: { departments: [] } }), // the name stays with the business records
     Organization.updateMany({ 'departments.memberIds': clerkUserId }, { $pull: { 'departments.$[].memberIds': clerkUserId } }),
@@ -67,6 +68,7 @@ export async function transferAccount(from: string, newOwner: string, oldOwner: 
   const { Task, ClientNote, Contract, Client } = await import('../models/Admin.js');
   const { Testimonial } = await import('../models/Testimonial.js');
   const { moveHolds } = await import('./offers.js');
+  const { moveReferrals } = await import('./referrals.js');
   const { Retainer } = await import('../models/Retainer.js');
   const mongoose = (await import('mongoose')).default;
 
@@ -100,6 +102,7 @@ export async function transferAccount(from: string, newOwner: string, oldOwner: 
       await Testimonial.updateOne({ clerkUserId: from }, { $set: { clerkUserId: to } }, o);
     }
     await moveHolds(from, to, session);
+    await moveReferrals(from, to, session);
     for (const M of [Task, ClientNote, Contract, Retainer, Quote] as unknown as import('mongoose').Model<unknown>[]) await M.updateMany({ clientId: from }, { $set: { clientId: to } }, o);
     await Client.updateMany({ linkedTo: from }, { $set: { linkedTo: to } }, o);
     await TeamEvent.updateMany({ ownerId: from }, { $set: { ownerId: to } }, o); // the history moves with it

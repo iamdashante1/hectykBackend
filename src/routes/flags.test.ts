@@ -41,10 +41,10 @@ const admin = { 'x-test-user': 'boss', 'x-test-role': 'admin' }, team = { 'x-tes
 const set = (key: string, body: object, as: object = admin) => request(app).patch(`/api/staff/flags/${key}`).set(as as Record<string, string>).send(body);
 
 describe('server flags', () => {
-  it('starts with everything on', async () => {
+  it('starts with everything on, except referrals', async () => {
     const all = (await request(app).get('/api/staff/flags').set(team).expect(200)).body.data as { on: boolean; key: string }[];
     expect(all).toHaveLength(flags.FLAG_KEYS.length);
-    expect(all.every((f) => f.on)).toBe(true);
+    expect(all.filter((f) => !f.on).map((f) => f.key)).toEqual(['referrals']);
   });
   it('only admins switch them, team can look, clients and strangers can’t', async () => {
     await set('support', { on: false }, team).expect(403);
@@ -64,7 +64,7 @@ describe('server flags', () => {
     const r = await request(app).get('/api/flags').expect(200);
     expect(r.body.data).toMatchObject({ meetings: false, support: true });
     expect(r.body.data).not.toHaveProperty('invoice-reminders');
-    expect(r.body.meta.messages).toEqual({ meetings: 'Back in May.' });
+    expect(r.body.meta.messages).toEqual({ meetings: 'Back in May.', referrals: 'Referrals are closed right now.' });
     expect(r.text).not.toMatch(/boss/);
   });
   it('keeps a custom message, and forgets it when it is emptied', async () => {
