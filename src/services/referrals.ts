@@ -27,9 +27,9 @@ import { notifyStaff, pushNotification } from './push.js';
  * full, the client who introduced them gets a free month: of their own plan if they have one, otherwise of Care. It applies by itself.
  * Nothing here is called from payments: jobs/referralRewards.ts reads where each one has got to. The website says the same: Terms, section 3.
  */
-const DAY = 864e5, FREE_DAYS = 30;
+const DAY = 864e5, FREE_DAYS = catalog.referrals.careDays;
 /** How long to wait for a plan that is agreed but not switched on yet, so the free month goes on it rather than on Care. */
-const WAIT_FOR_PLAN = 14 * DAY;
+const WAIT_FOR_PLAN = catalog.referrals.planWaitDays * DAY;
 
 // ---------- the link ----------
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
@@ -51,11 +51,22 @@ export async function referrerOf(typed: unknown): Promise<string | null> {
   const code = readReferralCode(typed);
   if (!code || !(await flagOn('referrals'))) return null;
   const l = await ReferralLink.findOne({ code }).lean();
-  return l && !(await isBanned({ account: l.account })) ? l.account : null;
+  return l && !(await isBanned({ account: l.account })) && (await mayRefer(l.account)) ? l.account : null;
 }
 
 // ---------- somebody was introduced ----------
 const no = (code: string, message: string) => new HttpError(409, code, message);
+
+/** Whether they are the client who introduced them, or in the same organization. */
+async function sameSide(referrer: string, { account, email }: { account?: string | null; email?: string | null }): Promise<'person' | 'organization' | null> {
+  if (email && (await contactEmail(referrer))?.toLowerCase() === email) return 'person';
+  const a = await personOf(referrer), theirs = await accountsOf(a);
+  if (account) {
+    const b = await personOf(account);
+    if (a === b || (await Membership.exists({ $or: [{ memberId: a, ownerId: { $in: await accountsOf(b) } }, { memberId: b, ownerId: { $in: theirs } }] }))) return 'organization';
+  }
+  return email && (await Membership.exists({ ownerId: { $in: theirs }, email })) ? 'organization' : null;
+}
 
 /** Records it, or says why it doesn't count. */
 export async function introduce(o: { referrer: string; via: 'link' | 'staff'; who?: Who; name?: string; inquiryId?: string }): Promise<ReferralDoc> {
@@ -63,17 +74,13 @@ export async function introduce(o: { referrer: string; via: 'link' | 'staff'; wh
   if (!account && !email && !o.inquiryId) throw no('unknown_person', 'Say who was introduced');
   if (await isBanned({ account: o.referrer })) throw no('referrer_banned', 'The client who introduced them is banned');
   if (await isBanned(them)) throw no('person_banned', 'The person introduced is banned');
-  const theirs = (await contactEmail(o.referrer))?.toLowerCase();
-  if (email && theirs === email) throw no('self_referral', 'That is the same person');
-  if (account) {
-    // The same person, or people who share an organization.
-    const [a, b] = [await personOf(o.referrer), await personOf(account)];
-    if (a === b || (await Membership.exists({ $or: [{ memberId: a, ownerId: { $in: await accountsOf(b) } }, { memberId: b, ownerId: { $in: await accountsOf(a) } }] }))) throw no('self_referral', 'They are in the same organization');
-  }
-  if (email && (await Membership.exists({ ownerId: { $in: await accountsOf(await personOf(o.referrer)) }, email }))) throw no('self_referral', 'They are in the same organization');
+  const side = await sameSide(o.referrer, them);
+  if (side) throw no('self_referral', side === 'person' ? 'That is the same person' : 'They are in the same organization');
   if ((account || email) && !(await isNew(them, new Date()))) throw no('not_new', 'They are already a client, so this doesn’t count as an introduction');
   const same = [...(account ? [{ account }] : []), ...(email ? [{ email }] : []), ...(o.inquiryId ? [{ inquiryId: o.inquiryId }] : [])];
   const taken = () => no('already_referred', 'Someone has already introduced them. The first one counts.');
+  // One staff closed (a false claim, say) mustn't stand in the way of whoever really introduced them. It stays on record, without them.
+  await Referral.updateMany({ $or: same, status: 'closed', byStaff: true }, { $unset: { account: 1, email: 1, inquiryId: 1 } });
   if (await Referral.exists({ $or: same })) throw taken();
   try { return await Referral.create({ referrer: o.referrer, via: o.via, account, email, name: o.name, inquiryId: o.inquiryId }); }
   catch (e) { if ((e as { code?: number }).code === 11000) throw taken(); throw e; }
@@ -100,14 +107,20 @@ async function quotesOf(r: ReferralDoc) {
   if (r.account) for (const id of isLocalClient(r.account) ? [r.account] : await accountsOf(await personOf(r.account))) ids.add(id);
   if (r.email) for (const c of await Client.find({ email: r.email }).select('linkedTo').lean()) { ids.add(`${LOCAL_PREFIX}${String(c._id)}`); if (c.linkedTo) ids.add(c.linkedTo); }
   const or = [...(ids.size ? [{ clerkUserId: { $in: [...ids] } }, { clientId: { $in: [...ids] } }] : []), ...(r.email ? [{ 'contact.email': r.email }] : [])];
-  return or.length ? Quote.find({ $or: or }).select('status projectId createdAt').sort({ createdAt: 1 }).lean() : [];
+  return or.length ? Quote.find({ $or: or }).select('status projectId clerkUserId clientId updatedAt versions acceptedVersion oneTimeTotal').sort({ createdAt: 1 }).lean() : [];
 }
 
+/** What the accepted proposal costs once, before any discount (Terms, section 3). */
+const priceOf = (q: { versions?: { n: number; oneTimeTotal: number; discount?: number | null }[]; acceptedVersion?: number | null; oneTimeTotal: number }) => {
+  const v = q.versions?.find((x) => x.n === q.acceptedVersion) ?? q.versions?.at(-1);
+  return v ? v.oneTimeTotal + (v.discount ?? 0) : q.oneTimeTotal;
+};
 interface Progress { status: 'introduced' | 'signed' | 'earned' | 'closed'; quoteId?: string; reason?: string }
 async function progress(r: ReferralDoc): Promise<Progress> {
   const quotes = await quotesOf(r), signed = quotes.filter((q) => q.status === 'accepted' || q.status === 'converted');
   let last: Progress | null = null;
   for (const q of signed) {
+    if (priceOf(q) < catalog.referrals.minimum) continue; // too small to count; a later one still can
     const quoteId = String(q._id);
     // The same person can be on record twice, under two addresses. One project earns one month.
     if (await Referral.exists({ quoteId, _id: { $ne: r._id }, status: { $ne: 'closed' } })) continue;
@@ -117,10 +130,14 @@ async function progress(r: ReferralDoc): Promise<Progress> {
     const owed = bills.filter((b) => b.status !== 'void');
     // The last payment itself has to be there: if it was cancelled and billed another way, staff mark it earned.
     const full = q.status === 'converted' && owed.some((b) => b.stage === 'final') && owed.every((b) => b.status === 'paid' && !b.receiptDue);
+    // Checked again: they may have joined the same organization since, or used another address at first.
+    if (full && (await sameSide(r.referrer, { account: q.clerkUserId || q.clientId || r.account, email: r.email }))) return { status: 'closed', quoteId, reason: 'Same person or organization as the client who introduced them' };
     return { status: full ? 'earned' : 'signed', quoteId };
   }
   if (last) return last;
-  return quotes.length && quotes.every((q) => q.status === 'declined') ? { status: 'closed', reason: 'Their proposal was declined' } : { status: 'introduced' };
+  // One they turned down before they were introduced says nothing about this time.
+  const since = quotes.filter((q) => q.status !== 'declined' || (q as { updatedAt?: Date }).updatedAt! >= (r.get('createdAt') as Date));
+  return since.length && since.every((q) => q.status === 'declined') ? { status: 'closed', reason: 'Their proposal was declined' } : { status: 'introduced' };
 }
 
 /** Moves one on, or back. Leaves alone what was given, or decided by staff. Returns where it is now. */
@@ -135,7 +152,7 @@ export async function advance(r: ReferralDoc, now = new Date()): Promise<Referra
     $unset: { ...(to.status !== 'closed' ? { closedAt: 1, closedReason: 1 } : {}), ...(to.status !== 'earned' ? { earnedAt: 1 } : {}) },
   }, { returnDocument: 'after' });
   if (!moved) return (await Referral.findById(r._id).select('status').lean())?.status ?? before;
-  if (to.status === 'signed' && before === 'introduced') await tell(r.referrer, 'Someone you introduced has signed', 'You get a free month when their project is paid in full.');
+  if (to.status === 'signed' && before === 'introduced' && !r.quiet) await tell(r.referrer, 'Someone you introduced has signed', 'You get a free month when their project is paid in full.');
   if (to.status === 'earned') await notifyStaff({ title: 'A client earned a free month', body: 'Someone they introduced has paid in full. It’s applied automatically.', url: '/(app)/referrals' });
   return to.status;
 }
@@ -243,6 +260,7 @@ export async function forgetReferrals(accounts: string[]) {
 // ---------- what the client sees ----------
 /** Never who they introduced: that person's business with us is their own. */
 export const forReferrer = (r: ReferralDoc) => ({
-  id: r.id as string, at: r.get('createdAt') as Date, status: r.status,
+  // The free month itself can't be hidden from them; the steps before it can, and so can one that fell through.
+  id: r.id as string, at: r.get('createdAt') as Date, status: r.quiet && r.status !== 'given' ? 'introduced' : r.status,
   ...(r.reward ? { reward: { plan: r.reward.plan, period: r.reward.period ?? undefined, until: r.reward.until ?? undefined, ...(r.reward.seenAt ? {} : { unseen: true }) } } : {}),
 });

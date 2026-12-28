@@ -26,7 +26,10 @@ export interface Addon {
 }
 /** A stage of paying for a project. The website and the Terms state the same percentages. */
 export interface PaymentStage { id: string; name: string; when: string; percent: number }
-export const catalog = raw as { version: number; currency: 'JMD'; payments: PaymentStage[]; tiers: Tier[]; growthModules: { id: string; name: string }[]; carePlans: CarePlan[]; addons: Addon[] };
+/** Terms, section 3: the smallest project that earns a free month (whole JMD, before a discount), how long an introduction lasts, the days of
+ * Care for someone without a plan, and how long we wait for a plan that is agreed but hasn't started. */
+export interface ReferralRules { minimum: number; months: number; careDays: number; planWaitDays: number }
+export const catalog = raw as { version: number; referrals: ReferralRules; currency: 'JMD'; payments: PaymentStage[]; tiers: Tier[]; growthModules: { id: string; name: string }[]; carePlans: CarePlan[]; addons: Addon[] };
 
 /** A project's price in the payments it is made in. Whole dollars; the last takes the rounding, so they always add up to the price. */
 export function paymentStages(total: number): (PaymentStage & { amount: number })[] {

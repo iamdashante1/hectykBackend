@@ -23,6 +23,7 @@ const referralSchema = new Schema(
     status: { type: String, enum: REFERRAL_STATES, default: 'introduced', index: true },
     signedAt: Date, earnedAt: Date, givenAt: Date, closedAt: Date,
     closedReason: { type: String, trim: true, maxlength: 300 },
+    quiet: Boolean, // the person introduced asked us not to share how far things have got (Privacy Policy, sharing)
     byStaff: Boolean, // marked earned, or closed, by hand: the job leaves that decision alone
     askedAt: Date, // when staff were asked which line of a monthly plan is the plan
     noPlan: Boolean, // staff said none of them is: they get a month of Care

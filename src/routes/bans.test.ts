@@ -101,7 +101,7 @@ describe('a banned client', () => {
     const routes = allRoutes();
     expect(routes.length).toBeGreaterThan(150);
     // Open to anyone, signed in or not. Each one that matters has its own test below.
-    const open = /^\/api\/(webhooks|testimonials|flags|offers|inquiries|newsletter|sign|proposal|proposal-pdf|review|meeting-calendar|client-errors|catalog|referrals\/check)(\/|$)/;
+    const open = /^\/api\/(webhooks|testimonials|flags|offers|inquiries|newsletter|sign|proposal|proposal-pdf|review|meeting-calendar|client-errors|catalog|referrals\/check|legal\/versions)(\/|$)/;
     const through: string[] = [];
     for (const [method, url] of routes.filter(([, u]) => !open.test(u))) {
       const r = await (request(app) as any)[method](url).set(as()).send(method === 'get' ? undefined : {});

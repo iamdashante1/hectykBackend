@@ -6,7 +6,7 @@ import { isLocalClient } from '../lib/links.js';
 import { Inquiry } from '../models/Inquiry.js';
 import { Referral, type ReferralDoc } from '../models/Referral.js';
 import { Retainer } from '../models/Retainer.js';
-import { claimBody, closeBody, planBody, referralBody } from '../schemas/referrals.js';
+import { claimBody, closeBody, planBody, quietBody, referralBody } from '../schemas/referrals.js';
 import { describeLocalClients } from '../services/clients.js';
 import { describeUsers } from '../services/identity.js';
 import { forReferrer, introduce, introducedByLink, linkFor, mayRefer, planLine, referrerOf } from '../services/referrals.js';
@@ -104,6 +104,16 @@ export const postClose: RequestHandler = async (req, res, next) => {
     const r = await Referral.findOneAndUpdate({ _id: id, status: { $in: ['introduced', 'signed', 'earned'] } }, { $set: { status: 'closed', closedAt: new Date(), closedReason: reason, byStaff: true } }, { returnDocument: 'after' });
     if (!r) { await load(id); throw new HttpError(409, 'invalid_state', 'A free month that was given, or one already closed, can’t be closed'); }
     await audit(req, 'referral.close', id, `Closed: ${reason}`);
+    res.json({ data: await one(r) });
+  } catch (e) { next(e); }
+};
+
+/** The person introduced asked us to stop telling the client how far things have got, or changed their mind. */
+export const postQuiet: RequestHandler = async (req, res, next) => {
+  try {
+    const { on } = quietBody.parse(req.body), r = await load(idParam(req));
+    r.quiet = on || undefined; await r.save();
+    await audit(req, 'referral.quiet', r.id, on ? 'Their progress is no longer shared with the client' : 'Their progress is shared with the client again');
     res.json({ data: await one(r) });
   } catch (e) { next(e); }
 };

@@ -38,6 +38,14 @@ export function textOf(version: string) {
   return { version, ...LEGAL_TEXTS[version]! };
 }
 
+/** The newest version that has taken effect: until its day comes, a newer one is only an announcement. */
+export function inForce(now = new Date(), texts: Record<string, Pick<LegalText, 'effective'>> = LEGAL_TEXTS): string | undefined {
+  return Object.keys(texts).filter((v) => texts[v]!.effective <= ymd(now)).sort(newer).at(-1);
+}
+/** Referrals are in the Terms and Privacy Policy from this version on, so they can't be switched on before it is in force. */
+const REFERRALS_FROM = '3.3';
+export const referralTermsInForce = (now = new Date(), texts?: Record<string, Pick<LegalText, 'effective'>>) => { const v = inForce(now, texts); return !!v && newer(v, REFERRALS_FROM) >= 0; };
+
 /** 3.10 is after 3.9. */
 export function newer(a: string, b: string): number {
   const x = a.split('.').map(Number), y = b.split('.').map(Number);

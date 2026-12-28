@@ -8,6 +8,7 @@
     { "id": "signature", "name": "Signature", "price": 130000, "pages": null, "plain": "Large site with customer accounts", "blurb": "A large website where customers sign in and pay." },
     { "id": "custom", "name": "Custom", "price": null, "pages": null, "plain": "Priced after we talk", "blurb": "Choose what you need. We suggest a package and a price, or price it with you if it’s bigger." }
   ],
+  "referrals": { "minimum": 15000, "months": 12, "careDays": 30, "planWaitDays": 14 },
   "payments": [
     { "id": "deposit", "name": "Deposit", "when": "to begin", "percent": 5 },
     { "id": "design", "name": "Design payment", "when": "once you approve the design", "percent": 10 },

@@ -16,6 +16,7 @@ export const clientBody = z.object({
 const leadFields = {
   name: z.string().trim().min(1).max(120), email: z.string().trim().toLowerCase().email().max(254).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(),
   company: z.string().trim().max(120).nullable().optional(), message: z.string().trim().max(5000).nullable().optional(), partnerName: z.string().trim().max(120).nullable().optional(), followUpAt: date.nullable().optional(),
+  consent: z.literal(true).optional(), // someone else gave us their details, and they agreed to hear from us. Missing: not confirmed
 };
 export const leadBody = z.object({ ...leadFields, origin: z.enum(['contacted_us', 'referral', 'partner']) }).strict()
   .refine((b) => b.email || b.phone, { path: ['phone'], message: 'Add a phone number or an email' })

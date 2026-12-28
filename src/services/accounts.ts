@@ -5,6 +5,8 @@ import { Invitation, Membership, Organization, TeamEvent } from '../models/Team.
 import { isOrgId } from '../lib/links.js';
 import { accountsOf, newOrgId, ownInUse } from './orgs.js';
 import { Closure } from '../models/Closure.js';
+import { Referral } from '../models/Referral.js';
+import { forgetEnquiries } from './enquiries.js';
 import { OfferHold } from '../models/Offer.js';
 import { Testimonial } from '../models/Testimonial.js';
 import { Subscriber } from '../models/Subscriber.js';
@@ -30,6 +32,9 @@ export async function forgetUser(clerkUserId: string) {
     DeviceToken.deleteMany({ clerkUserId }),
     Subscriber.deleteMany({ clerkUserId }),
   ]);
+  // The addresses we knew them by, read before they are taken off below. Enquiries from before they had an account carry only those.
+  const emails = [...await Client.distinct('email', { linkedTo: mine }), ...await Referral.distinct('email', { account: mine })].filter((e): e is string => !!e);
+  await forgetEnquiries([...new Set([clerkUserId, ...accounts])], emails);
   await Promise.all([
     Onboarding.updateMany({ clerkUserId: mine }, { $unset: Object.fromEntries(CONTACT_ANSWERS.flatMap((k) => [[`answers.${k}`, 1], [`details.${k}`, 1]])) }),
     Client.updateMany({ linkedTo: mine }, { $unset: { email: 1, phone: 1 } }),

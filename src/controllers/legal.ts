@@ -85,6 +85,11 @@ export const getStaffLegalText: RequestHandler = (req, res, next) => {
   try { res.json({ data: textOf(String(req.params.version)) }); } catch (e) { next(e); }
 };
 
+/** GET /api/legal/versions/:version: the same, for anyone. Every version was public. */
+export const getText: RequestHandler = (req, res, next) => {
+  try { res.set('Cache-Control', 'public, max-age=3600').json({ data: textOf(String(req.params.version)) }); } catch (e) { next(e); }
+};
+
 /** An admin approves announcing a change: the pop-up starts at once, and the emails go with the next job run (jobs/legalNotices.ts). */
 export const postApprove: RequestHandler = async (req, res, next) => {
   try {

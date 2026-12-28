@@ -12,7 +12,7 @@ const inquirySchema = new Schema(
     subject: { type: String, enum: ['general', 'website', 'ai', 'strategy', 'partnership', 'existing', 'other'] },
     source: { type: String, enum: INQUIRY_SOURCES }, // how they heard about us, if they said
     message: { type: String, required: fromForm, trim: true, maxlength: 5000 },
-    consent: { type: Boolean, required: fromForm },
+    consent: { type: Boolean, required: fromForm }, // the form's tick. For one a client or partner sent: they asked us to contact them
     origin: { type: String, enum: LEAD_ORIGINS, default: 'form' }, // missing on older ones: the form
     phone: { type: String, trim: true, maxlength: 40 },
     company: { type: String, trim: true, maxlength: 120 },

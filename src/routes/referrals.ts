@@ -20,4 +20,5 @@ staffReferralsRouter.get('/', c.getForStaff);
 staffReferralsRouter.post('/', c.postForStaff);
 staffReferralsRouter.post('/:id/earned', c.postEarned);
 staffReferralsRouter.post('/:id/close', c.postClose);
+staffReferralsRouter.post('/:id/quiet', c.postQuiet);
 staffReferralsRouter.post('/:id/plan', c.postPlan);

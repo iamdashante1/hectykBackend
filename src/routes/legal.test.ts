@@ -236,6 +236,8 @@ describe('who agreed to what', () => {
     const old = (await request(app).get('/api/staff/legal/texts/3.0').set(as('boss', 'admin'))).body.data;
     expect(old).toMatchObject({ version: '3.0', effective: '2026-12-16' });
     expect(JSON.stringify(old)).not.toBe(JSON.stringify({ version: '3.0', ...LEGAL_TEXTS['3.1'] }));
+    expect((await request(app).get('/api/legal/versions/3.0').expect(200)).body.data).toEqual(old); // anyone, without signing in
+    await request(app).get('/api/legal/versions/constructor').expect(404);
     for (const v of ['9.9', 'constructor']) await request(app).get(`/api/staff/legal/texts/${v}`).set(as('boss', 'admin')).expect(404);
     await request(app).post('/api/legal/sign-out').send({ version: LEGAL.version }).expect(401);
     await signOut('boss', LEGAL.version, 'admin').expect(403);
@@ -445,5 +447,23 @@ describe('a copy of your data', () => {
     expect((await get(out)).status).toBe(403);
     const got = []; for (let i = 0; i < 6; i++) got.push((await get()).status);
     expect(got).toEqual([200, 200, 200, 200, 200, 429]);
+  });
+});
+
+describe('two changes close together', () => {
+  // 3.2 is already announced when a 3.3 with the referral terms is published.
+  const change = (version: string, effective: string, text: string) => ({ version, effective, documents: ['terms' as const, 'privacy' as const], summary: [text] });
+  const both = { version: '3.3', effective: '2027-02-01', updated: '2027-01-18', changes: [{ ...change('3.0', '2026-12-25', ''), first: true, summary: [] }, change('3.2', '2027-01-15', 'ownership'), change('3.3', '2027-02-01', 'referrals')] };
+  const between = new Date('2027-01-25T15:00:00Z'), after = new Date('2027-02-02T15:00:00Z');
+  it('asks each person once, about what is new to them, with the right date', async () => {
+    for (const v of ['3.2', '3.3']) await LegalNotice.updateOne({ _id: v }, { $set: { approvedAt: new Date('2027-01-18') } }, { upsert: true });
+    const agreed = async (v?: string) => { const id = `two-${v ?? 'none'}`; if (v) await Agreement.create({ clerkUserId: id, version: v, how: 'portal', at: new Date() }); return id; };
+    expect(await askFor(await agreed(), between, both)).toMatchObject({ kind: 'first', effective: '2027-02-01' });
+    for (const v of ['3.0', '3.1']) expect(await askFor(await agreed(v), between, both)).toMatchObject({ kind: 'changed', effective: '2027-01-15', summary: ['ownership', 'referrals'] });
+    const late = await agreed('3.2');
+    expect(await askFor(late, between, both)).toMatchObject({ kind: 'upcoming', effective: '2027-02-01', summary: ['referrals'] });
+    expect(await askFor(late, after, both)).toMatchObject({ kind: 'changed', summary: ['referrals'] });
+    await agree({ clerkUserId: 'two-3.0', ip: '1', userAgent: 'x' }, '3.3', 'portal', both);
+    for (const now of [between, after]) expect(await askFor('two-3.0', now, both)).toBeNull();
   });
 });

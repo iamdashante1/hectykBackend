@@ -78,6 +78,9 @@ export const patchById: RequestHandler = async (req, res, next) => {
     const inv = await Invoice.findById(req.params.id).catch(() => null);
     if (!inv) throw notFound('Invoice');
     if (inv.status !== 'draft') throw new HttpError(409, 'invalid_state', 'Only a draft can be edited; issued invoices are immutable');
+    // They've been told this month is free (services/referrals.ts).
+    const free = inv.referralId && inv.lineItems.find((l) => !l.unitAmount && l.description.includes('free month'));
+    if (b.lineItems && free && !b.lineItems.some((l) => !l.unitAmount && l.description === free.description)) throw new HttpError(409, 'free_month', 'This invoice carries a free month, so keep that line at J$0. To take it off, cancel the invoice: the free month then goes on the next one.');
     inv.set({ ...b, ...(b.dueDate === null ? { dueDate: undefined } : {}) }); // null clears it: 14 days from when it's issued
     if (b.lineItems) inv.total = b.lineItems.reduce((s, l) => s + l.quantity * l.unitAmount, 0);
     await inv.save();

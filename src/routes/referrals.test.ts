@@ -73,7 +73,7 @@ const referrer = (id = 'ann', status: 'launched' | 'requested' = 'launched') => 
 const link = async (id = 'ann') => (await request(app).get('/api/referrals').set(as(id)).expect(200)).body.data.link as string;
 const code = async (id = 'ann') => (await link(id)).split('/').pop()!;
 const enquire = async (email = 'kim@example.com', ref?: string) => request(app).post('/api/inquiries').set('x-forwarded-for', `10.0.0.${++n}`).send({ name: 'Kim Lee', email, message: 'I would like a new website please.', consent: true, ref: ref ?? (await code()) });
-const quote = (o: object = {}) => Quote.create({ number: `Q-${++n}`, tierId: 'starter', lines: [{ id: 'starter', kind: 'tier', name: 'Essential', unit: 'project', qty: 1, unitPrice: 1000, lineTotal: 1000, billing: 'one-time' }], oneTimeTotal: 1000, monthlyTotal: 0, catalogVersion: 1, contact: { name: 'Kim', email: 'kim@example.com' }, status: 'converted', ...o } as object) as unknown as Promise<{ _id: import('mongoose').Types.ObjectId }>;
+const quote = (o: object = {}) => Quote.create({ number: `Q-${++n}`, tierId: 'starter', lines: [{ id: 'starter', kind: 'tier', name: 'Essential', unit: 'project', qty: 1, unitPrice: 15000, lineTotal: 15000, billing: 'one-time' }], oneTimeTotal: 15000, monthlyTotal: 0, catalogVersion: 1, contact: { name: 'Kim', email: 'kim@example.com' }, status: 'converted', ...o } as object) as unknown as Promise<{ _id: import('mongoose').Types.ObjectId }>;
 const bill = (quoteId: import('mongoose').Types.ObjectId, stage: 'deposit' | 'design' | 'final', o: object = {}) => Invoice.create({ number: `HX-${++n}`, clerkUserId: 'kim', clientName: 'Kim', clientEmail: 'kim@example.com', currency: 'JMD', quoteId, stage, lineItems: [{ description: 'x', quantity: 1, unitAmount: 100 }], total: 100, status: 'paid', paidAt: NOW, ...o } as object) as unknown as Promise<{ _id: import('mongoose').Types.ObjectId }>;
 const paidInFull = async (email = 'kim@example.com') => { const q = await quote({ contact: { name: 'Kim', email } }); for (const s of ['deposit', 'design', 'final'] as const) await bill(q._id, s); return q; };
 const plan = (description: string, unitAmount: number, o: object = {}) => Retainer.create({ clientId: 'ann', clientName: 'Ann', clientEmail: 'ann@example.com', title: 'Site: monthly', lines: [{ description, quantity: 1, unitAmount, plan: true }], dayOfMonth: 12, status: 'active', nextRunAt: later(2), ...o });
@@ -307,6 +307,84 @@ describe('privacy and moving records', () => {
   });
 });
 
+describe('the rules in the Terms', () => {
+  const state = async () => { await run(); return (await only()).status; };
+  const close = async (reason = 'Not genuine') => request(app).post(`/api/staff/referrals/${(await only()).id}/close`).set(staff).send({ reason }).expect(200);
+  it('a project under J$15,000 earns nothing, and a later one that is big enough does', async () => {
+    await enquire(); const small = await quote({ oneTimeTotal: 14999 }); await bill(small._id, 'final'); expect(await state()).toBe('introduced');
+    await paidInFull(); expect(await state()).toBe('given');
+  });
+  it('a discount doesn’t take a project below the minimum', async () => {
+    await enquire(); const line = { id: 'starter', kind: 'tier', name: 'Pure', unit: 'project', qty: 1, unitPrice: 20000, lineTotal: 20000, billing: 'one-time' };
+    const v = (n: number, oneTimeTotal: number, discount: number) => ({ n, tierId: 'starter', lines: [line], oneTimeTotal, discount, monthlyTotal: 0, catalogVersion: 1 });
+    const q = await quote({ oneTimeTotal: 14000, versions: [v(1, 14000, 6000), v(2, 9000, 0)], acceptedVersion: 1, currentVersion: 1 }); await bill(q._id, 'final');
+    expect(await state()).toBe('given');
+  });
+  it('one they turned down before they were introduced doesn’t close it', async () => {
+    const q = await quote({ status: 'declined' }); await mongoose.connection.collection('quotes').updateOne({ _id: q._id }, { $set: { updatedAt: new Date('2026-06-01') } });
+    await enquire(); expect(await state()).toBe('introduced');
+  });
+  it('a false claim that staff closed doesn’t block whoever really introduced them', async () => {
+    await enquire(); await close(); await referrer('bob'); await enquire('kim@example.com', await code('bob'));
+    expect(await Referral.find({ status: 'introduced' }).lean()).toMatchObject([{ referrer: 'bob', email: 'kim@example.com' }]);
+    await paidInFull(); await run(); expect(await Referral.find({ status: 'given' }).lean()).toMatchObject([{ referrer: 'bob' }]);
+    expect((await Referral.findOne({ referrer: 'ann' }))!.status).toBe('closed');
+  });
+  it('one that closed by itself still belongs to the first person', async () => {
+    await enquire(); await quote({ status: 'declined' }); expect(await state()).toBe('closed');
+    await referrer('bob'); await enquire('kim@example.com', await code('bob')); expect(await Referral.countDocuments()).toBe(1);
+  });
+  it('someone who has joined the client’s organization by the time they have paid earns nothing', async () => {
+    await enquire(); const q = await paidInFull(); await Quote.updateOne({ _id: q._id }, { clerkUserId: 'kim' });
+    await Membership.create({ memberId: 'kim', ownerId: 'ann', email: 'other@example.com' });
+    expect(await state()).toBe('closed'); expect((await only()).closedReason).toMatch(/same person or organization/i);
+  });
+  it('a link stops when the client’s only project is cancelled', async () => {
+    const c = await code(); await Project.updateOne({ clerkUserId: 'ann' }, { status: 'cancelled' });
+    expect((await request(app).get(`/api/referrals/check/${c}`)).body.data.valid).toBe(false); await enquire('kim@example.com', c); expect(await Referral.countDocuments()).toBe(0);
+  });
+  it('a drafted invoice keeps its free month', async () => {
+    await enquire(); await paidInFull(); await Retainer.create({ clientId: 'ann', clientName: 'Ann', clientEmail: 'ann@example.com', title: 'm', lines: [{ description: 'Grow care plan', quantity: 1, unitAmount: 350000, plan: true }, { description: 'Hosting', quantity: 1, unitAmount: 100000 }], dayOfMonth: 12, status: 'active', nextRunAt: later(2) });
+    await run(); await retainerInvoices.run(later(3)); const inv = (await monthly())[0]!, lines = inv.lineItems.map((l) => ({ description: l.description, quantity: l.quantity, unitAmount: l.unitAmount }));
+    const edit = (lineItems: object[]) => request(app).patch(`/api/invoices/${inv.id}`).set(staff).send({ lineItems });
+    expect((await edit([{ ...lines[0]!, unitAmount: 350000 }, lines[1]!]).expect(409)).body.error.code).toBe('free_month');
+    await edit([lines[1]!]).expect(409); await edit([lines[0]!, { ...lines[1]!, unitAmount: 120000 }]).expect(200);
+  });
+  it('someone who objects isn’t reported on, but the free month still arrives', async () => {
+    await enquire(); const id = (await only()).id, quiet = (on: boolean) => request(app).post(`/api/staff/referrals/${id}/quiet`).set(staff).send({ on });
+    const seen = async () => (await request(app).get('/api/referrals').set(as('ann'))).body.data.referrals[0].status;
+    await request(app).post(`/api/staff/referrals/${id}/quiet`).set(as('ann')).send({ on: true }).expect(403);
+    await quiet(true).expect(200); const q = await quote({ status: 'accepted' }); expect(await state()).toBe('signed'); expect(await seen()).toBe('introduced');
+    expect(await Notification.countDocuments({ clerkUserId: 'ann' })).toBe(0);
+    await quiet(false).expect(200); expect(await seen()).toBe('signed'); await quiet(true).expect(200);
+    await Quote.updateOne({ _id: q._id }, { status: 'converted' }); await bill(q._id, 'final'); expect(await state()).toBe('given'); expect(await seen()).toBe('given');
+  });
+  it('can’t be switched on before the Terms that explain them are in force', async () => {
+    await setFlag('referrals', false, undefined, 'x'); const { referralTermsInForce, inForce } = await import('../services/legal.js');
+    const next = { '3.1': { effective: '2026-12-26' }, '3.2': { effective: '2027-01-15' }, '3.3': { effective: '2027-02-01' } }, at = (d: string) => new Date(`${d}T12:00:00-05:00`);
+    expect(inForce(at('2026-12-28'), next)).toBe('3.1'); expect(inForce(at('2027-01-15'), next)).toBe('3.2'); expect(referralTermsInForce(at('2027-01-31'), next)).toBe(false);
+    expect(referralTermsInForce(new Date('2027-02-01T04:59:00Z'), next)).toBe(false); expect(referralTermsInForce(new Date('2027-02-01T05:01:00Z'), next)).toBe(true);
+    const on = await request(app).patch('/api/staff/flags/referrals').set(staff).send({ on: true });
+    expect(on.status).toBe(referralTermsInForce() ? 200 : 409);
+  });
+  it('introductions are kept no longer than the Privacy Policy says', async () => {
+    const at = (m: number) => { const d = new Date(NOW); d.setUTCMonth(d.getUTCMonth() - m); return d; };
+    await mongoose.connection.collection('referrals').insertMany([
+      { referrer: 'ann', via: 'staff', email: 'a@example.com', status: 'introduced', createdAt: at(13) }, { referrer: 'ann', via: 'staff', email: 'b@example.com', status: 'introduced', createdAt: at(11) },
+      { referrer: 'ann', via: 'staff', email: 'c@example.com', status: 'signed', createdAt: at(30) }, { referrer: 'ann', via: 'staff', email: 'd@example.com', status: 'closed', createdAt: at(30), closedAt: at(25) },
+      { referrer: 'ann', via: 'staff', email: 'e@example.com', name: 'Eve', status: 'given', createdAt: at(30), givenAt: at(25), reward: { plan: 'Care', value: 250000 } },
+    ]);
+    expect(await leadCleanup.run(NOW)).toBe('enquiries 0, introductions 3'); expect(await leadCleanup.run(NOW)).toBe('');
+    expect((await Referral.find().lean()).map((r) => r.email ?? r.status).sort()).toEqual(['b@example.com', 'c@example.com', 'given']);
+    expect(await Referral.findOne({ status: 'given' }).lean()).not.toHaveProperty('name');
+  });
+  it('someone introduced can read that they were, but not by whom', async () => {
+    await request(app).post('/api/referrals/claim').set(as('kim')).send({ code: await code() }).expect(200);
+    const { collect } = await import('../services/dataExport.js'), text = JSON.stringify(await collect({ principal: { clerkUserId: 'kim', role: 'client' }, query: {} } as never));
+    expect(text).toMatch(/A client introduced you/); expect(text).not.toMatch(/\bann\b/i);
+  });
+});
+
 describe('leads', () => {
   const add = (b: object, q = '') => request(app).post(`/api/staff/inquiries${q}`).set(staff).send({ name: 'Lee', phone: '876 555 0100', origin: 'contacted_us', ...b });
   const patch = (id: string, b: object) => request(app).patch(`/api/staff/inquiries/${id}`).set(staff).send(b);
@@ -343,12 +421,32 @@ describe('leads', () => {
   it('are deleted after 12 months unless they became clients', async () => {
     const at = later(-370), old = (o: object) => ({ name: 'A', email: 'a@example.com', message: 'm', consent: true, createdAt: at, updatedAt: at, status: 'new', ...o });
     await mongoose.connection.collection('inquiries').insertMany([old({}), old({ status: 'archived' }), old({ status: 'converted', name: 'Won' }), old({ name: 'Client', clerkUserId: 'ann' }), old({ name: 'Recent', createdAt: later(-300) })]);
-    expect(await leadCleanup.run(NOW)).toBe('deleted 2'); expect((await Inquiry.find()).map((q) => q.name).sort()).toEqual(['Client', 'Recent', 'Won']);
+    expect(await leadCleanup.run(NOW)).toBe('enquiries 2, introductions 0'); expect((await Inquiry.find()).map((q) => q.name).sort()).toEqual(['Client', 'Recent', 'Won']);
   });
   it('are counted by where they came from', async () => {
     await add({ origin: 'partner', partnerName: 'Print shop' }); await enquire(); await paidInFull(); await run();
     const d = (await request(app).get('/api/staff/reports/summary').set(staff).expect(200)).body.data;
     expect(d.leads).toEqual(expect.arrayContaining([{ origin: 'form', count: 1, won: 0 }, { origin: 'partner', count: 1, won: 0 }])); expect(d.partners).toEqual([{ name: 'Print shop', count: 1, won: 0 }]);
     expect(d.freeMonths).toEqual({ total: 250000, count: 1 }); expect(d.enquiries).toHaveLength(1);
+  });
+  it('leave nothing behind that says who wrote', async () => {
+    await enquire('kim@example.com', 'none'); const q = (await Inquiry.findOne())!, { AuditEvent } = await import('../models/Admin.js');
+    await patch(q.id, { status: 'replied' }).expect(200); await mongoose.connection.collection('inquiries').updateOne({ _id: q._id }, { $set: { createdAt: later(-400) } });
+    expect(await Notification.countDocuments({ url: `/(app)/enquiry/${q.id}` })).toBe(1);
+    await leadCleanup.run(NOW);
+    expect(await Inquiry.countDocuments()).toBe(0); expect(await Notification.countDocuments({ url: `/(app)/enquiry/${q.id}` })).toBe(0); expect(await EmailLog.countDocuments({ dedupeKey: new RegExp(q.id) })).toBe(0);
+    expect((await AuditEvent.find({ entityId: q.id }).lean()).map((e) => e.summary)).toEqual(['Details removed']);
+  });
+  it('go, or lose their details, when the person deletes their account', async () => {
+    const at = new Date(), row = (o: object) => ({ name: 'Kim Lee', email: 'kim@example.com', phone: '1', message: 'hello', consent: true, createdAt: at, status: 'new', ...o });
+    await Client.create({ name: 'Kim', email: 'kim@example.com', linkedTo: 'kim', createdBy: 'x' });
+    await mongoose.connection.collection('inquiries').insertMany([row({}), row({ clerkUserId: 'kim', email: 'k2@example.com', status: 'converted' }), row({ email: 'other@example.com', name: 'Other' })]);
+    const { forgetUser } = await import('../services/accounts.js'); await forgetUser('kim');
+    const left = await Inquiry.find().sort({ name: 1 }).lean(); expect(left.map((q) => q.name)).toEqual(['Account deleted', 'Other']);
+    expect(JSON.stringify(left[0])).not.toMatch(/k2@|hello|phone/);
+  });
+  it('from a client or partner say whether the person agreed to be contacted', async () => {
+    expect((await add({ origin: 'partner', partnerName: 'P', consent: true }).expect(201)).body.data.consent).toBe(true);
+    expect((await add({ origin: 'partner', partnerName: 'P', phone: '2' }).expect(201)).body.data.consent).toBeUndefined(); // app versions from before
   });
 });

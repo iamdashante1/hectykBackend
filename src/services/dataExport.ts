@@ -63,6 +63,7 @@ export async function collect(req: Request): Promise<Section[]> {
     LegalSignOut.find({ clerkUserId: me }).sort({ lastAt: -1 }).lean(),
     Notification.find({ clerkUserId: me }).sort(newest).limit(500).lean(),
   ]);
+  const introduced = owner ? await Referral.findOne({ account }).lean() : null;
   const payments = invoices.length ? await Payment.find({ invoiceId: { $in: invoices.map((i) => i._id) } }).lean() : [];
   const head = await personOf(account), team = await describeUsers([head, ...members.map((m) => m.memberId)]);
   const profile = people[me];
@@ -104,6 +105,7 @@ export async function collect(req: Request): Promise<Section[]> {
     { title: 'Organization', note: 'The one that is open in the portal. Open another there to download its records.', items: org ? [[['Name', org.name], ['Industry', org.industry], ['Website', org.website], ['Address', org.address], ...(billing ? ([['Billing contact', [org.billingName, org.billingEmail].filter(Boolean).join(', ')]] as Row[]) : []), ['Departments', org.departments.filter((d) => owner || d.memberIds.includes(me)).map((d) => d.name)]]] : [] },
     { title: 'People in it', items: members.length ? [[['Owner', [team[head]?.name, team[head]?.email].filter(Boolean).join(', ')], ['Members', members.map((m) => [team[m.memberId]?.name, m.email].filter(Boolean).join(', '))]]] : [] },
     ...(owner ? [{ title: 'People you introduced', note: 'We don’t say who: what they do with us is private.', items: (await Referral.find({ referrer: account }).sort(newest).lean()).map((r): Row[] => [['Date', r.createdAt], ['Step', r.status], ['Free month', r.reward?.plan]]) }] : []),
+    ...(introduced ? [{ title: 'How you came to us', note: 'A client introduced you. We don’t say who.', items: [[['Date', introduced.createdAt], ['Step', introduced.status], ['Shared with them', introduced.quiet ? 'Only the free month' : 'How far things have got, without your name']] as Row[]] }] : []),
     ...(owner ? [{ title: 'Messages from the contact form', items: enquiries.map((e): Row[] => [['Sent', e.createdAt], ['Name', e.name], ['Email', e.email], ['Message', e.message]]) }] : []),
     { title: 'Your settings', items: [[
       ['Guide', prefs?.mascot && words(prefs.mascot)], ['Theme', prefs?.theme && words(prefs.theme)], ['Motion', prefs?.motion && words(prefs.motion)], ['Text size', prefs?.text && `${prefs.text}%`],
