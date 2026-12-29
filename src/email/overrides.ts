@@ -35,9 +35,9 @@ const withCode = (why: string): Override => (t, d) => (d.code ? {
   req: ['code'],
   opt: [],
   blocks: [
-    ['eyebrow', why],
-    ['h1', '{{code}}'],
+    ['h1', why],
     ['p', 'Type this code on the page where you asked for it. It works once and expires soon.'],
+    ['otp', 'code'],
     ['notice', 'If you didn’t ask for this, you can ignore this email. Never give this code to anyone: Hectyk will never ask you for it.'],
   ],
 } : t);

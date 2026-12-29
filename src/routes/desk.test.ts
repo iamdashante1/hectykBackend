@@ -69,8 +69,7 @@ describe('meeting links and calendar', () => {
     expect(sent[0]!.html).toContain(`href="${MEET}"`);
     expect(sent[0]!.text).toContain('March 9'); // the day in Jamaica
     expect(sent[0]!.text).toContain('Google Meet');
-    expect(sent[0]!.html).toContain('>MAR<');
-    expect(sent[0]!.html).toContain('>9<');
+    expect(sent[0]!.html).toContain('March 9'); // shown in the email itself, not only its text version
     const url = (await mine(m._id)).calendarUrl as string;
     expect(sent[0]!.html).toContain(url.replace(/&/g, '&amp;'));
     const r = await request(app).get(path(url)).expect(200); // no account needed
